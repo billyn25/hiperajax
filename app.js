@@ -2914,7 +2914,7 @@ function hxUnirCatalogos(base, manual){
   return [...mapa.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'));
 }
 
-const HX_CATALOGO_VERSION='v6';
+const HX_CATALOGO_VERSION='v7';
 const HX_CATALOGO_LOCAL_KEY='hx_catalogo_remoto_csv_'+HX_CATALOGO_VERSION;
 const HX_CATALOGO_LOCAL_OLD_KEYS=['hx_catalogo_remoto_csv_v1','hx_catalogo_remoto_csv_v2','hx_catalogo_remoto_csv_v3','hx_catalogo_remoto_csv_v4','hx_catalogo_remoto_csv_v5_related'];
 const HX_CATALOGO_LOCAL_TTL=48*60*60*1000;
@@ -5635,7 +5635,7 @@ document.addEventListener('DOMContentLoaded', hxEnsureCatalogDiagnosticUI);
     // en el presupuesto que se está editando. Solo Recuperar establece ACTIVE_BUDGET_ID.
     const id = String(window.HX_ACTIVE_BUDGET_ID || '').trim();
     if(!id) return null;
-    return leerListaPresupuestos().find(p => String(p.id || p.mongoId || p._id || '') === id) || null;
+    return leerListaPresupuestos().find(p => String(p.id || p.mongoId || p._id || '') === id) || window.HX_CLOUD_GET_PRESUPUESTO?.(id) || null;
   }
 
   async function hxEnviarPresupuestoMongo(data, opciones={}){
@@ -6162,7 +6162,7 @@ window.HX_RECARGAR_PRESUPUESTOS=hxCargarListaCloud413;
 
       const nuevoId=String(out.mongoId||out.id||'').trim();
       const nuevoNumero=String(out.numero||'').trim();
-      if(!nuevoId || !nuevoNumero) throw new Error('El servidor no devolvió el nuevo presupuesto correctamente.');
+      if(!nuevoId || nuevoId===mongoId || !nuevoNumero) throw new Error('El servidor no devolvió una copia con identidad propia.');
 
       // Construimos exactamente la copia enviada y añadimos solo los valores
       // que pertenecen al servidor: mongoId y número automático.
@@ -6179,8 +6179,9 @@ window.HX_RECARGAR_PRESUPUESTOS=hxCargarListaCloud413;
       };
 
       window.HX_CLOUD_UPSERT_PRESUPUESTO?.(duplicado);
-      hxDuplicadoDePendiente=null;
       aplicarPresupuesto(duplicado);
+      // Guardar usa el ID del editor, no la selección del gestor.
+      window.HX_ACTIVE_BUDGET_ID=nuevoId;
       hxIdentificadorActual=identificadorConfirmado;
       refrescarPresupuestosGuardados();
       if(sel) sel.value=nuevoId;

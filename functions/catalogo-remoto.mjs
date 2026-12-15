@@ -402,7 +402,8 @@ async function crearCatalogoAjax(response) {
     const isMobileRouter = esRouterMovil(classification);
     const isSelectedCctvSupport = esSoporteCCTVSeleccionado(name);
 
-    const isExtraSupplierProduct = isSurveillanceDrive || isSdCard
+    const isSelectedPoeExtender = name.toUpperCase() === "POEXT-4GE-DIN";
+    const isExtraSupplierProduct = isSelectedPoeExtender || isSurveillanceDrive || isSdCard
       || isBatteryCell || isPowerSupply || isUps
       || isUnmanagedSwitch || isWallRack || isInfraredBarrier
       || isPoeInjector || isMobileRouter || isSelectedCctvSupport;
@@ -444,9 +445,9 @@ async function crearCatalogoAjax(response) {
       image: String(primerValor(row, ["image_path", "image", "imagen", "photo_url"])).trim(),
       stock: String(primerValor(row, ["stock_label", "stock", "quantity", "available_stock", "stock_available", "existencias"])).trim(),
       precio_neto_compra: cost,
-      category: classification.category,
-      family: classification.family,
-      subcategory: classification.subcategory,
+      category: isSelectedPoeExtender ? "Networking" : classification.category,
+      family: isSelectedPoeExtender ? "Switches no gestionables" : classification.family,
+      subcategory: isSelectedPoeExtender ? "PoE" : classification.subcategory,
       related_products: String(primerValor(row, [
         "related_products", "relatedproducts", "related",
         "productos_relacionados", "productosrelacionados"
