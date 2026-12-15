@@ -5308,7 +5308,9 @@ function hxEnsureCatalogDiagnosticUI(){
       }
     });
     const preview = document.getElementById('previewProducto');
-    if(preview && preview.parentNode) preview.insertAdjacentElement('afterend', status);
+    const budgetHeading = document.querySelector('.budget-head-title');
+    if(budgetHeading) budgetHeading.appendChild(status);
+    else if(preview && preview.parentNode) preview.insertAdjacentElement('afterend', status);
   }
 
   if(!document.getElementById('catalogDiagnosticModal')){
@@ -5369,6 +5371,14 @@ function hxCompareLinesWithCatalog(lines, porRef){
     }
   });
   return diferencias;
+}
+
+let hxPriceToastShown = false;
+function hxNotifyPriceAlerts(total){
+  if(!total || hxPriceToastShown) return false;
+  hxPriceToastShown = true;
+  try{ hxToastGlobal(`${total} aviso${total===1?'':'s'} de precios para revisar`, 'error'); }catch(_error){}
+  return true;
 }
 
 function hxDiagnosticarCatalogo(opciones={}){
@@ -5568,9 +5578,7 @@ function hxDiagnosticarCatalogo(opciones={}){
   }
   body.innerHTML=bloques.join('');
 
-  if(totalAvisos && avisarToast){
-    try{ hxToastGlobal(`${totalAvisos} aviso${totalAvisos===1?'':'s'} de precios para revisar`, 'error'); }catch(e){}
-  }
+  if(avisarToast && productos.length) hxNotifyPriceAlerts(totalAvisos);
   if(totalAvisos && abrirSiHayAvisos) hxOpenCatalogDiagnostic();
   return informe;
 }
@@ -5583,7 +5591,7 @@ cargarCatalogo = async function(){
 
   // El control de precios necesita también la lista cloud. Se realiza una sola
   // carga silenciosa al arrancar para poder avisar en Inicio sin obligar a abrir
-  // primero el gestor de presupuestos. No abre modal ni muestra toast.
+  // primero el gestor de presupuestos. El aviso no abre el modal.
   if(!window.HX_PRICE_CONTROL_CLOUD_LOADED){
     window.HX_PRICE_CONTROL_CLOUD_LOADED=true;
     try{
@@ -5595,14 +5603,14 @@ cargarCatalogo = async function(){
     }
   }
 
-  hxDiagnosticarCatalogo({abrirSiHayAvisos:false,avisarToast:false});
+  hxDiagnosticarCatalogo({abrirSiHayAvisos:false,avisarToast:true});
   return resultado;
 };
 
 // Mantener el control actualizado tras abrir, guardar, importar o borrar presupuestos.
 function hxRefreshPriceControlSoon(){
   setTimeout(()=>{
-    if(Array.isArray(productos) && productos.length) hxDiagnosticarCatalogo({abrirSiHayAvisos:false,avisarToast:false});
+    if(Array.isArray(productos) && productos.length) hxDiagnosticarCatalogo({abrirSiHayAvisos:false,avisarToast:true});
   },40);
 }
 window.addEventListener('hiperajax:presupuestos-importados',hxRefreshPriceControlSoon);
