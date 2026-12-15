@@ -3069,6 +3069,8 @@ async function cargarCatalogo(){
     const base = parseCSVRobusto175(baseTxt);
     const manual = manualTxt ? parseCSVRobusto175(manualTxt) : [];
     productos = hxUnirCatalogos(base, manual);
+    window.HX_CATALOGO_ORIGEN = origen;
+    if(productos.length) window.dispatchEvent(new Event('hx:price-catalog-ready'));
     try{
       const conRelacionados = productos.filter(p=>String(p?.related_products||'').trim()).length;
       window.HX_RELATED_DIAGNOSTIC = {
@@ -5140,7 +5142,7 @@ function pmIsRecent(p, bounds = pmRecentBounds()) {
     const m=modal();if(!m)return;
     resetManagerView();
     m.classList.remove('hidden');m.setAttribute('aria-hidden','false');
-    try{window.HX_LOADING_SHOW?.('Cargando presupuestos...');await window.HX_RECARGAR_PRESUPUESTOS?.({silencioso:true,forzar:true})}catch(e){}finally{window.HX_LOADING_HIDE?.()}
+    try{window.HX_LOADING_SHOW?.('Cargando presupuestos...');await window.HX_RECARGAR_PRESUPUESTOS?.({silencioso:true})}catch(e){}finally{window.HX_LOADING_HIDE?.()}
     render();
     if(!matchMedia('(max-width:900px)').matches) setTimeout(()=>byId('pmSearch')?.focus(),30);
   }
@@ -5583,29 +5585,18 @@ function hxDiagnosticarCatalogo(opciones={}){
   return informe;
 }
 
-// Único envoltorio final de carga. La petición original ya usa cache:'no-store'
-// y un parámetro temporal; después se registra la huella y se revisa todo.
-const cargarCatalogo_BASE_DIAGNOSTICO = cargarCatalogo;
-cargarCatalogo = async function(){
-  const resultado = await cargarCatalogo_BASE_DIAGNOSTICO.apply(this, arguments);
+// El catálogo y la lista cloud llegan por separado. Inicio y gestor comparten
+// la misma carga para no repetir consultas a Netlify al abrir la carpeta.
+function hxInitPriceControl(){
+  hxEnsureCatalogDiagnosticUI();
+  window.addEventListener('hx:price-catalog-ready',hxRefreshPriceControlSoon);
+  if(Array.isArray(productos) && productos.length) hxRefreshPriceControlSoon();
 
-  // El control de precios necesita también la lista cloud. Se realiza una sola
-  // carga silenciosa al arrancar para poder avisar en Inicio sin obligar a abrir
-  // primero el gestor de presupuestos. El aviso no abre el modal.
-  if(!window.HX_PRICE_CONTROL_CLOUD_LOADED){
-    window.HX_PRICE_CONTROL_CLOUD_LOADED=true;
-    try{
-      if(typeof window.HX_RECARGAR_PRESUPUESTOS === 'function'){
-        await window.HX_RECARGAR_PRESUPUESTOS({silencioso:true});
-      }
-    }catch(error){
-      console.warn('[Hiper Ajax] Control de precios: no se pudo cargar la lista cloud.',error);
-    }
-  }
-
-  hxDiagnosticarCatalogo({abrirSiHayAvisos:false,avisarToast:true});
-  return resultado;
-};
+  const cargar = window.HX_RECARGAR_PRESUPUESTOS;
+  if(typeof cargar !== 'function') return;
+  return cargar({silencioso:true,forzar:true}).then(hxRefreshPriceControlSoon)
+    .catch(error=>console.warn('[Hiper Ajax] No se pudo comprobar el listado de precios al iniciar.',error));
+}
 
 // Mantener el control actualizado tras abrir, guardar, importar o borrar presupuestos.
 function hxRefreshPriceControlSoon(){
@@ -5627,7 +5618,7 @@ escribirListaPresupuestos = function(){
   return r;
 };
 
-document.addEventListener('DOMContentLoaded', hxEnsureCatalogDiagnosticUI);
+document.addEventListener('DOMContentLoaded', hxInitPriceControl,{once:true});
 (()=>{
   const HX_MONGO_ENDPOINT = '/.netlify/functions/guardar-presupuesto';
   const HX_APP_VERSION_MONGO = '4.2.19';
@@ -5906,9 +5897,9 @@ document.addEventListener('DOMContentLoaded', hxEnsureCatalogDiagnosticUI);
 
   async function hxCargarListaCloud413({silencioso=false,forzar=false}={}){
     if(!hxCloudLista413.length && !forzar) hxCloudRestaurarSesion413();
+    if(hxCloudCargando413) return hxCloudCargando413;
     const ahora=Date.now();
     const cacheValida=!forzar
-      && hxCloudLista413.length
       && hxCloudCargadaEn413
       && (ahora-hxCloudCargadaEn413) < HX_CLOUD_LIST_TTL_413;
 
@@ -5917,7 +5908,6 @@ document.addEventListener('DOMContentLoaded', hxEnsureCatalogDiagnosticUI);
       return hxCloudLista413;
     }
 
-    if(hxCloudCargando413) return hxCloudCargando413;
     hxCloudCargando413=(async()=>{
       try{
         const res=await fetch(HX_LISTAR_ENDPOINT_413,{cache:'no-store'});
