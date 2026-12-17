@@ -101,3 +101,17 @@ test('A generic domo can present labelled turret alternatives without overriding
  assert.deepEqual(parse('domecam de 5 MP',r)[0].choices.map(q=>q.ref),[dome.ref]);
  assert.deepEqual(parse('turret de 5 MP',r)[0].choices.map(q=>q.ref),[turret.ref]);
 });
+test('Hub context interprets photo sensors without silently making them outdoor',()=>{
+ const hub=p('AJ-HUB2-4G-W','Central receptora de alarma de Ajax - Inalámbrico 868 MHz - 4G','available',{family:'Ajax Inalámbrico · Centrales'});
+ const inHdr=p('AJ-MOTIONCAM-HDR-W','Fotodetector interior - HDR');
+ const inPhod=p('AJ-MOTIONCAM-HDR-PHOD-W','Fotodetector interior - HDR - Foto bajo demanda');
+ const outHdr=p('AJ-MOTIONCAMOUTDOOR-W','Fotodetector exterior - foto en alarma','available',{pvp:80});
+ const fake=p('AJ-MOTIONCAM-W-DUMMY','Carcasa para fotodetector');
+ const q=[hub,inHdr,inPhod,outHdr,fake];
+ const r=parse('quiero un hub2 con 5 foto sensores',q);
+ assert.equal(r.length,2);assert.equal(r[0].kind,'central');assert.equal(r[1].qty,5);
+ assert.equal(r[1].kind,'foto');assert.equal(r[1].choices[0].ref,inHdr.ref);
+ assert.deepEqual(new Set(r[1].choices.map(p=>p.ref)),new Set([inHdr.ref,inPhod.ref,outHdr.ref]));
+ assert.deepEqual(parse('hub2 con 5 fotosensores de exterior',q)[1].choices.map(p=>p.ref),[outHdr.ref]);
+ assert.equal(parse('foto sensores para luz ambiente',q)[0].kind,'general');
+});

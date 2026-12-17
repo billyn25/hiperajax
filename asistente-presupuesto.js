@@ -29,7 +29,10 @@ function label(p,kind){
  const colour=/-B$/i.test(sku)?' · negro':/-W$/i.test(sku)?' · blanco':'';
  if(kind==='central'&&/^AJ-HUB2-/i.test(sku))return 'Hub 2'+(/-4G-/i.test(sku)?' · 4G':/-DC6V-/i.test(sku)?' · 6 V DC':' · GPRS')+colour;
  if(kind==='movimiento')return (/OUTDOOR/i.test(sku)?'OutdoorProtect · exterior':/PLUS/i.test(sku)?'MotionProtect Plus · interior':'MotionProtect · interior')+colour;
- if(kind==='foto')return 'MotionCam'+(/outdoor/i.test(sku)?' exterior':'')+(/hdr/i.test(sku)?' HDR':'')+(/phod/i.test(sku)?' · foto bajo demanda':'')+colour;
+ if(kind==='foto'){
+ const item=facetas.item(p),model=/CURTAINCAM/i.test(sku)?'CurtainCam':'MotionCam';
+ return model+(item.outside?' · exterior':item.inside?' · interior':'')+(/hdr/i.test(sku)?' HDR':'')+(/phod/i.test(sku)?' · foto bajo demanda':'')+colour;
+ }
  if(kind==='humo'&&/^AJ-FIREPROTECT2-HS/i.test(sku))return 'FireProtect 2 · humo y calor'+(/-HSC-/i.test(sku)?' + CO':'')+colour;
  return p.description.split(/\s+(?:-|\|)\s+/)[0].slice(0,72)||p.ref;
 }
@@ -112,6 +115,7 @@ function pick(text,source=data,replaceBrand=false){
   if(demand?.demand)title+=' · bajo demanda';
   candidates=source.filter(p=>isProduct(p)&&facetas?.item(p).photo&&facetas.satisfies(facetas.item(p),demand));
   if(/\bmotion\s*cam(?:outdoor)?\b/.test(term))candidates=candidates.filter(p=>/MOTIONCAM/i.test(p.ref));
+  if(demand?.curtain)candidates=candidates.filter(p=>facetas?.item(p).curtain);
  }
  else if(/\b(?:detector(?:es)?|sensor(?:es)?)\s+de\s+movimiento\b|\bmotion\s*protect\b|\bdetector(?:es)? pir\b/.test(term)||/\b(?:detectores?|sensores?)\s+(?:de\s+)?(?:interior|exterior)(?:es)?\b/.test(term)){
   kind='movimiento';title='Detector de movimiento';
@@ -170,7 +174,7 @@ function pick(text,source=data,replaceBrand=false){
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
  const typedExtra=p=>kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
  const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
- const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
+ const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||(kind==='foto'&&!demand?.outside?Number(Boolean(facetas?.item(a).outside))-Number(Boolean(facetas?.item(b).outside)):0)||(kind==='foto'&&!demand?.demand?Number(Boolean(facetas?.item(a).demand))-Number(Boolean(facetas?.item(b).demand)):0)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
  const choices=domoAlternatives?[...all.filter(p=>typeRank(p)===0).slice(0,8),...all.filter(p=>typeRank(p)===1).slice(0,4)]:all.slice(0,12);
  return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:Boolean(profile)||kind==='referencia'||kind==='camara'||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
 }
@@ -187,7 +191,18 @@ function parse(text,source=data,correct=true){
   return '; '+type;
  });
  const chunks=corrected.replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(Boolean);
- const result=chunks.slice(0,10).map(p=>pick(p,source)).filter(Boolean);
+ // In an Ajax alarm request, "foto sensores" describes the later detector line,
+ // not the type of the hub and not a photocell. Do not touch unrelated parts.
+ let ajaxAlarm=false;
+ const result=chunks.slice(0,10).map(clause=>{
+  if(/\bhub\s*2(?:\s*plus)?\b|\b(?:hub|central)\b[^+;,.]*\bajax\b/.test(clause))ajaxAlarm=true;
+  const shorthand=/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/i.test(clause);
+  if(shorthand&&(ajaxAlarm||/\bajax\b/.test(clause))&&!/\b(?:fotocelula|barrera|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(clause)){
+   clause=clause.replace(/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/gi,'detectores con foto');
+   if(!/\bajax\b/.test(clause))clause+=' Ajax';
+  }
+  return pick(clause,source);
+ }).filter(Boolean);
  if(chunks.length>10)result.push({title:'Resto de la lista',qty:1,choices:[],pending:'Divide este pedido en dos búsquedas.'});
  const cameras=result.reduce((a,x)=>a+(x.kind==='camara'?x.qty:0),0);
  const rec=result.find(x=>x.kind==='grabador');
@@ -275,7 +290,7 @@ function draw(s){
  const l=el('label');l.append(caption);s.caption=p.kind==='caja-asociada'?caption:null;
  s.select=el('select');s.select.append(el('option','Elige la referencia'));s.select.firstChild.value='';
  for(const v of p.choices){
-  const option=el('option',v.ref+' · '+fmt(v.pvp)+(v.form?' · '+v.form:'')+(v.stock==='unavailable'?' · Agotada':''));option.value=v.ref;option.disabled=v.stock==='unavailable';s.select.append(option);
+  const option=el('option',v.ref+' · '+fmt(v.pvp)+(p.kind==='foto'&&v.label?' · '+v.label:'')+(v.form?' · '+v.form:'')+(v.stock==='unavailable'?' · Agotada':''));option.value=v.ref;option.disabled=v.stock==='unavailable';s.select.append(option);
  }
  const best=p.choices.findIndex(v=>v.stock==='available'||v.stock==='low');
  const pin=pins.get(s.key), pinned=pin?.ref;
