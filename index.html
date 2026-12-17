@@ -11,7 +11,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="botones.css?v=HXQ-54">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
-  <link rel="stylesheet" href="visiotech_lupa.css?v=1">
+  <link rel="stylesheet" href="visiotech_lupa.css?v=conector-1">
 </head>
 <body>
   <header class="header">
@@ -289,10 +289,19 @@
 
   <dialog id="hxlDialog" aria-labelledby="hxlTitle">
     <header class="hxl-head"><h2 id="hxlTitle">Lupa Visiotech</h2><button id="hxlClose" type="button" class="secondary" aria-label="Cerrar">×</button></header>
-    <p>Busca en el CSV original y añade una línea al presupuesto abierto. No cambia el catálogo ni guarda el presupuesto.</p>
-    <label>CSV original de Visiotech <input id="hxlFile" type="file" accept=".csv,text/csv,text/plain"></label>
-    <p id="hxlSource" aria-live="polite">El archivo se lee solo en tu navegador.</p>
-    <label>Referencia, marca o descripción <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: POEXT o extensor PoE" disabled></label>
+    <p>Busca en el conector original y añade una línea al presupuesto abierto. No cambia el catálogo ni guarda el presupuesto.</p>
+    <form id="hxlRemoteForm">
+      <label>Referencia, marca o descripción <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: POEXT o extensor PoE" maxlength="100"></label>
+      <details id="hxlAccess" open><summary>Acceso privado al conector</summary>
+        <label>Clave de la lupa <input id="hxlKey" type="password" autocomplete="off" maxlength="256"></label>
+      </details>
+      <button id="hxlSearch" type="submit" class="primary">Buscar en el conector</button>
+    </form>
+    <p id="hxlSource" aria-live="polite">Catálogo original de Visiotech.</p>
+    <details id="hxlLocal"><summary>Usar un CSV guardado en el dispositivo</summary>
+      <label>CSV original de Visiotech <input id="hxlFile" type="file" accept=".csv,text/csv,text/plain"></label>
+      <button id="hxlBackRemote" type="button" class="secondary" hidden>Volver al conector</button>
+    </details>
     <p id="hxlNotice" role="status" tabindex="-1"></p>
     <div id="hxlResults" aria-label="Resultados"></div>
     <form id="hxlDetail" hidden>
@@ -309,6 +318,6 @@
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=alimentacion-20261120"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
-  <script src="visiotech_lupa.js?v=1"></script>
+  <script src="visiotech_lupa.js?v=conector-1"></script>
 </body>
 </html>

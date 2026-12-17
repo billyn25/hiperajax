@@ -24,3 +24,8 @@ body:not(.light-mode) #hxlDialog{background:#1b2923;color:#f2f7f3;border-color:#
 #hxlSave{min-height:44px}
 #hxlWarning:not(:empty){border-left:3px solid #b87021;padding-left:8px}
 @media(max-width:480px){#hxlDialog{padding:14px}.hxl-actions{flex-wrap:wrap}}
+#hxlRemoteForm{display:grid;gap:8px}
+#hxlRemoteForm details,#hxlLocal{margin:4px 0;font-size:.875rem}
+#hxlRemoteForm details label,#hxlLocal label{margin-top:7px}
+#hxlSearch,#hxlBackRemote{min-height:44px}
+#hxlBackRemote[hidden],#hxlAccess[hidden]{display:none}
