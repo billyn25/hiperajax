@@ -17,7 +17,7 @@ test('Five bullets with matching boxes, resolution and colour retained',()=>{
  assert.equal(camera.recommend,true);
  assert.deepEqual(camera.choices.map(p=>p.ref),[white.ref]);
  assert.equal(accessory.kind,'caja-asociada');
- assert.deepEqual(boxes(white,cat).map(x=>[x.ref,x.match]),[[wj.ref,'Compatible por familia según el CSV']]);
+ assert.deepEqual(boxes(white,cat).map(x=>[x.ref,x.match]),[[wj.ref,'Caja de conexiones · compatibilidad indicada por familia']]);
  assert.equal(boxes(black,cat)[0].stock,'unavailable');
 });
 test('Do not infer box for an unlisted camera variant',()=>{
@@ -53,4 +53,18 @@ test('The 1 TB disk summary never copies the long supplier description',()=>{
  assert.match(result[0].pending,/supera/);
  assert.equal(result[1].choices[0].label,'Seagate · 1 TB · SATA · HDD');
  assert.equal(result[2].qty,6);
+});
+test('Generic supports refer back to the turret cameras even after a disk',()=>{
+ const camera=p('AJ-TURRETCAM-5-0400-B','Cámara IP Turret 5 MP Ajax - lente 4 mm - color negro');
+ const disk=p('HD4TB-T','Disco duro SATA de 4 TB', 'available',{brand:'Toshiba'});
+ const mount=p('AJ-MOUNTCAM-A1-B','Soporte - Para cámaras Bullet, Domo y Turret Ajax - Instalación en pared o poste');
+ const wrongBrand=p('OTHER-MOUNTCAM','Soporte para cámaras turret', 'available',{brand:'Other'});
+ const rows=[camera,disk,mount,wrongBrand,white,wj,bj,nvr];
+ const [rec,cam,drive,ac]=parse('quiero un grabador de 4 canales con 5 camaras turret de 5 megapixeles y un disco duro de 4 teras y los soportes de las camaras',rows);
+ assert.equal(rec.channels,4);
+ assert.equal(cam.qty,5);
+ assert.equal(drive.choices[0].ref,disk.ref);
+ assert.equal(ac.title,'Soporte de cámara');
+ assert.deepEqual(boxes(cam.choices[0],rows,ac.term).map(x=>[x.ref,x.exactRelation]),[[mount.ref,false]]);
+ assert.deepEqual(boxes(cam.choices[0],rows,'soporte de techo asociado'),[]);
 });

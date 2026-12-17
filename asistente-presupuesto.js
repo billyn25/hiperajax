@@ -60,8 +60,8 @@ function pick(text,source=data,replaceBrand=false){
   pending='La referencia no está en el catálogo filtrado.';
  }
  else if(/^(?:sin|no quiero|ya tengo)\b/.test(term)){return null;}
- else if(/^(?:cajas?(?: de conexiones)?|soportes? de conexiones)\s+asociada$/.test(term)){
-  kind='caja-asociada';title='Caja de conexiones';pending='Elige la cámara primero.';
+ else if(/^(?:caja|soporte(?: de (?:pared|poste|techo))?) (?:asociada|asociado)$/.test(term)){
+  kind='caja-asociada';title=term.startsWith('caja')?'Caja de conexiones':'Soporte de cámara';pending='Elige la cámara a la que corresponde.';
  }
  else if(nvr){
   kind='grabador';title='Grabador'+(channels?' de '+channels+' canales':'')+(brand?' · '+brand.toUpperCase():'');
@@ -126,8 +126,14 @@ function interpret(text,source=data){
  return matcher?.interpret(text)??{text,changes:[]};
 }
 function parse(text,source=data,correct=true){
- const corrected=(correct?interpret(text,source).text:text).replace(/\b(?:y|con)\s+(?:su[s]?\s+)(?:cajas?(?:\s+de\s+conexiones)?|soportes?(?:\s+de\s+conexiones)?)(?=\s*(?:[,;.+!?]|$))/gi,'; caja de conexiones asociada');
- const chunks=normalize(String(corrected).replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\n/g,' ; ')).replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(Boolean);
+ let corrected=normalize(String(correct?interpret(text,source).text:text).replace(/\n/g,' ; '));
+ const accessory=/(?:^|\b(?:y|con)\s+|[;+,]\s*)(?:(sus?|las?|los?)\s+)?(cajas?|soportes?)(?:\s+de\s+(conexiones|pared|poste|techo))?(?:\s+(?:de|para)\s+(?:las?\s+)?(camaras?))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$))/g;
+ corrected=corrected.replace(accessory,(whole,article,name,mount,camera)=>{
+  if(!camera&&!article&&!mount)return whole;
+  const type=name.startsWith('caja')||mount==='conexiones'?'caja asociada':'soporte'+(mount?' de '+mount:'')+' asociado';
+  return '; '+type;
+ });
+ const chunks=corrected.replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(Boolean);
  const result=chunks.slice(0,10).map(p=>pick(p,source)).filter(Boolean);
  if(chunks.length>10)result.push({title:'Resto de la lista',qty:1,choices:[],pending:'Divide este pedido en dos búsquedas.'});
  const cameras=result.reduce((a,x)=>a+(x.kind==='camara'?x.qty:0),0);
@@ -136,18 +142,26 @@ function parse(text,source=data,correct=true){
  return result;
 }
 
-function boxes(camera,source){
+function boxes(camera,source,request='caja'){
  if(!camera)return [];
  const key=compact(camera.ref), color=/(?:-|_)(B|W)$/i.exec(camera.ref)?.[1]?.toUpperCase();
  const links=p=>String(p.related_products||'').split(/[;,|]+/).map(compact);
  const sameBrand=b=>normalize(b.brand)===normalize(camera.brand);
- const isBox=b=>b?.ref&&Number.isFinite(b.pvp)&&b.pvp>0&&b.ref!==camera.ref&&/^(?:caja de conexiones|junction box)\b/i.test(normalize(b.description));
- return source.filter(isBox).flatMap(b=>{
-  if(links(camera).includes(compact(b.ref))||links(b).includes(key))return [{...b,match:'Referencia relacionada en el CSV'}];
-  const standard=/^AJ-BULLETCAM-(?:4|5|8)(?:-0400)?-[BW]$/i.test(camera.ref);
-  if(standard&&sameBrand(b)&&/^AJ-JUNCTIONBOX-[BW]$/i.test(b.ref)&&b.ref.endsWith('-'+color)&&/bullet.+ajax/i.test(b.description))return [{...b,match:'Compatible por familia según el CSV'}];
+ const mount=request.startsWith('soporte');
+ const location=/\b(?:pared|poste|techo)\b/.exec(request)?.[0];
+ const type=b=>/^(?:caja de conexiones|junction box)\b/.test(normalize(b.description))?'caja':/^soporte\b/.test(normalize(b.description))?'soporte':'';
+ const candidates=source.filter(b=>b?.ref&&Number.isFinite(b.pvp)&&b.pvp>0&&b.ref!==camera.ref&&type(b)===(mount?'soporte':'caja')&&(!location||new RegExp('\\b'+location+'\\b').test(normalize(b.description))));
+ const standard=/^AJ-(BULLET|TURRET|DOME)CAM-(?:4|5|8)(?:-0400)?-[BW]$/i.exec(camera.ref)?.[1]?.toLowerCase();
+ const alias=standard==='dome'?'domo':standard;
+ return candidates.flatMap(b=>{
+  const label=mount?'Soporte de montaje':'Caja de conexiones';
+  if(links(camera).includes(compact(b.ref))||links(b).includes(key))return [{...b,exactRelation:true,match:label+' · referencia relacionada en el CSV'}];
+  const known=mount?/^AJ-MOUNTCAM-[AB][12]-[BW]$/i:/^AJ-JUNCTIONBOX-[BW]$/i;
+  if(alias&&sameBrand(b)&&known.test(b.ref)&&b.ref.endsWith('-'+color)&&new RegExp('\\b'+alias+'\\b').test(normalize(b.description))&&/\bajax\b/i.test(b.description)){
+   return [{...b,exactRelation:false,match:label+' · compatibilidad indicada por familia'}];
+  }
   return [];
- }).sort((a,b)=>Number(a.match.startsWith('Compatible'))-Number(b.match.startsWith('Compatible'))||a.pvp-b.pvp);
+ }).sort((a,b)=>Number(b.exactRelation)-Number(a.exactRelation)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes};
 
@@ -169,6 +183,7 @@ function quantities(){
  return state.map(s=>{const p=chosen(s),q=units(s);return p&&p.stock!=='unavailable'&&Number.isInteger(q)&&q>=1&&q<=99?{...p,qty:q}:null;});
 }
 function refresh(){
+ for(const s of state){if(s.caption){const n=units(s);s.caption.textContent='Referencia · '+(n>0?n+' uds., una por cámara':'una por cámara');}}
  const all=quantities(),ready=all.length>0&&all.every(Boolean);
  const cameras=state.filter(s=>s.part.kind==='camara').reduce((n,s)=>n+(units(s)||0),0);
  const nvrs=state.filter(s=>s.part.kind==='grabador');
@@ -179,7 +194,7 @@ function refresh(){
 }
 function draw(s){
  const p=s.part,card=s.card;card.replaceChildren();
- s.select=s.qty=null;
+ s.select=s.qty=s.caption=null;
  card.className=p.choices.length?'hxad-card hxad-card-ready':'hxad-card hxad-card-pending';
  card.append(el('h3',p.title));
  if(p.approximate)card.append(el('p','Referencia parecida. Confirma cuál querías.'));
@@ -195,19 +210,20 @@ function draw(s){
  if(p.kind!=='caja-asociada'){
   const l=el('label','Ud.');s.qty=el('input');s.qty.type='number';s.qty.min='1';s.qty.max='99';s.qty.inputMode='numeric';s.qty.value=p.qty;s.qty.oninput=refresh;l.append(s.qty);fields.append(l);
  }
- const l=el('label',p.kind==='caja-asociada'?'Referencia · una por cámara':'Referencia');
+ const caption=el('span',p.kind==='caja-asociada'?'Referencia · una por cámara':'Referencia');
+ const l=el('label');l.append(caption);s.caption=p.kind==='caja-asociada'?caption:null;
  s.select=el('select');s.select.append(el('option','Elige la referencia'));s.select.firstChild.value='';
  for(const [i,v] of p.choices.entries()){
   const option=el('option',v.ref+' · '+fmt(v.pvp)+(v.stock==='unavailable'?' · Agotada':''));option.value=String(i);option.disabled=v.stock==='unavailable';s.select.append(option);
  }
  const best=p.choices.findIndex(v=>v.stock==='available'||v.stock==='low');
- if(!p.approximate&&best!==-1&&(p.recommend||p.choices.length===1))s.select.value=String(best);
+ if(!p.approximate&&best!==-1&&(p.recommend||(p.kind!=='caja-asociada'&&p.choices.length===1)))s.select.value=String(best);
  l.append(s.select);fields.append(l);card.append(fields);
  const hint=el('p',undefined,'hxad-note hxad-product-note');
  const detail=el('details',undefined,'hxad-detail'), full=el('p');
  detail.append(el('summary','Descripción del catálogo'),full);
  detail.hidden=true;card.append(hint,detail);
- const updateHint=()=>{const v=chosen(s);hint.textContent=v?[String(v.match||v.label||'').slice(0,100),stock(v)].filter(Boolean).join(' · '):p.choices.every(x=>x.stock==='unavailable')?'Caja compatible sin stock. Elige otra cámara o color.':'';full.textContent=v?.description||'';detail.hidden=!full.textContent;detail.open=false;};
+ const updateHint=()=>{const v=chosen(s);hint.textContent=v?[String(v.match||v.label||'').slice(0,100),stock(v)].filter(Boolean).join(' · '):p.choices.every(x=>x.stock==='unavailable')?'Accesorio sin stock. Elige otra referencia o color.':'';full.textContent=v?.description||'';detail.hidden=!full.textContent;detail.open=false;};
  s.select.onchange=()=>{
   updateHint();
   for(const child of state.filter(x=>x.parent===s))updateBoxes(child);
@@ -217,10 +233,11 @@ function draw(s){
 }
 function updateBoxes(s){
  const v=chosen(s.parent);
- const matches=boxes(v,source);
+ const matches=boxes(v,source,s.part.term);
+ const exact=matches.filter(m=>m.exactRelation&&m.stock!=='unavailable');
  s.part.choices=matches;
- s.part.recommend=matches.length===1;
- s.part.pending=v?'No hay una caja vinculada a esa cámara en el CSV.':'Elige primero la cámara.';
+ s.part.recommend=(s.part.term.startsWith('caja')&&matches.length===1)||exact.length===1;
+ s.part.pending=v?'No hay una coincidencia para esa cámara en el CSV filtrado.':'Elige primero la cámara.';
  draw(s);
 }
 form.addEventListener('submit',e=>{
@@ -235,11 +252,14 @@ form.addEventListener('submit',e=>{
  const parts=parse(reading.text,source,false);
  if(!parts.length){notice.textContent='Describe el material que necesitas.';return;}
  
+ const cameraCount=parts.filter(p=>p.kind==='camara').length;
+ const accessoryPart=parts.find(p=>p.kind==='caja-asociada');
  let previousCamera;
  for(const part of parts){
-  const s={part,card:el('section',undefined,'hxad-card'),parent:part.kind==='caja-asociada'?previousCamera:null};
-  if(part.kind==='camara'&&parts[parts.indexOf(part)+1]?.kind==='caja-asociada'){
-   const viable=p=>boxes(p,source).some(b=>b.stock==='available'||b.stock==='low');
+  const s={part,card:el('section',undefined,'hxad-card'),parent:part.kind==='caja-asociada'&&cameraCount===1?previousCamera:null};
+  if(part.kind==='caja-asociada'&&cameraCount>1)part.pending='Hay varios grupos de cámaras. Indica los soportes por grupo.';
+  if(part.kind==='camara'&&cameraCount===1&&accessoryPart){
+   const viable=p=>boxes(p,source,accessoryPart.term).some(b=>b.stock==='available'||b.stock==='low');
    part.choices.sort((a,b)=>Number(viable(b))-Number(viable(a)));
   }
   state.push(s);if(part.kind==='camara')previousCamera=s;
