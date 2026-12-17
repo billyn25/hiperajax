@@ -46,10 +46,10 @@ function indexCsv(fieldsRow){
   const pvpAt=position('pvp','recommended_retail_price','retail_price','precio_venta','tarifa');
   if(nameAt<0||(finalAt<0&&pvpAt<0)) throw new Error('Selecciona el CSV original de Visiotech. Faltan las columnas de referencia o tarifa.');
   const altRefAt=position('reference','referencia','codigo','sku');
+  const stockColumns=['stock_label','stock','quantity','available_stock','stock_available','existencias'].map(name=>position(name)).filter(i=>i>=0);
   const fields={
     brand:position('brand','marca','manufacturer','fabricante'), description:position('description','descripcion'),
     short_description:position('short_description','short_desc','description_short','descripcion_corta'),
-    stock:position('stock_label','stock','quantity','available_stock','stock_available','existencias'),
     related_products:position('related_products','related','productos_relacionados'),
     parent:position('category_parent','parent_category','categoria_padre','category_parent_name','parent_category_name'),
     category:position('category','categoria','category_name','categoria_nombre'),
@@ -70,7 +70,7 @@ function indexCsv(fieldsRow){
       subcategory=subcategory||family;family=category;category=field.parent;
     }else if(!category) category=field.parent||path[0]||'';
     const p={name,alias:altRefAt!==nameAt?String(row[altRefAt]||'').trim().slice(0,120):'',brand:field.brand.slice(0,120),pvp:money(String(row[finalAt]??'').trim()?row[finalAt]:row[pvpAt]),description:field.description.slice(0,4000),
-      short_description:field.short_description.slice(0,1000),stock:field.stock.slice(0,120),
+      short_description:field.short_description.slice(0,1000),stock:(stockColumns.map(i=>text(row[i])).find(Boolean)||'').slice(0,120),
       related_products:field.related_products.slice(0,4000),category:category.slice(0,100),
       family:family.slice(0,100),subcategory:subcategory.slice(0,100)};
     p.precio_neto_compra=money(row[costAt]);
@@ -93,37 +93,67 @@ if(typeof module!=='undefined' && module.exports) module.exports={parse,find,ind
 if(typeof document==='undefined') return;
 const $=id=>document.getElementById(id);
 const dialog=$('hxlDialog'), query=$('hxlQuery'), list=$('hxlResults');
-const source=$('hxlSource'), notice=$('hxlNotice'), detail=$('hxlDetail'), save=$('hxlSave');
+const notice=$('hxlNotice'), detail=$('hxlDetail'), save=$('hxlSave'), emptyDetail=$('hxlEmptyDetail');
 const remote=$('hxlRemoteForm'), action=$('hxlSearch');
-let selected=null, searchId=0, searching=false;
+let selected=null, selectedButton=null, searchId=0, searching=false;
 const euro=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
-function resetSelection(){ selected=null;detail.hidden=true; }
-function choose(p){
-  selected=p;
+const availability={
+  available:['Disponible','available'],
+  low:['Poco stock','low'],
+  unavailable:['Agotado','unavailable'],
+  unknown:['Stock sin confirmar','unknown']
+};
+function showAvailability(element,status){
+  const [label,style]=availability[status]||availability.unknown;
+  element.textContent=label;
+  element.dataset.stock=style;
+}
+function resetSelection(){
+  selectedButton?.setAttribute('aria-pressed','false');
+  selectedButton=null;selected=null;detail.hidden=true;emptyDetail.hidden=false;
+  delete dialog.dataset.selection;
+}
+function choose(p,button){
+  resetSelection();
+  selected=p;selectedButton=button;
+  button.setAttribute('aria-pressed','true');
   const existing=window.HX_VISIO_BUDGET?.lookup(p.name);
-  $('hxlProduct').textContent=p.name+(p.brand?' · '+p.brand:'')+(p.pvp?' · '+euro.format(p.pvp)+' PVP del CSV':'');
-  $('hxlDescription').textContent=p.short_description||p.description;
+  $('hxlBrand').textContent=p.brand||'Visiotech';
+  $('hxlProduct').textContent=p.name;
+  $('hxlProductPrice').textContent=p.pvp?euro.format(p.pvp)+' PVP':'PVP no disponible';
+  showAvailability($('hxlProductAvailability'),p.availability);
+  $('hxlDescription').textContent=p.description||p.short_description;
   const family=[p.category,p.family,p.subcategory].filter(Boolean).join(' → ');
-  $('hxlFamily').textContent=family?'Familia en Visiotech: '+family:'El CSV no indica familia.';
-  $('hxlExisting').textContent=existing?.family?'Ya está en Explorer → '+[existing.category,existing.family].filter(Boolean).join(' → ')+'.':existing?'Ya está en el catálogo de AjaxCalc.':'';
-  $('hxlWarning').textContent=p.conflict?'El CSV trae filas distintas para esta referencia. Comprueba el producto antes de añadirlo.':!p.pvp?'La fila no trae un PVP válido y no se puede añadir.':'';
+  $('hxlFamily').textContent=family?'Familia: '+family:'';
+  $('hxlExisting').textContent=existing?.family?'También en Explorer: '+[existing.category,existing.family].filter(Boolean).join(' → '):existing?'También en el catálogo de AjaxCalc.':'';
+  $('hxlWarning').textContent=p.conflict?'Esta referencia aparece más de una vez con datos distintos. Revísala antes de añadirla.':!p.pvp?'Sin PVP válido: no se puede añadir.':'';
   $('hxlQty').value='1';
   save.disabled=Boolean(p.conflict||!p.pvp);
-  detail.hidden=false;
-  $('hxlProduct').focus();
+  detail.hidden=false;emptyDetail.hidden=true;dialog.dataset.selection='true';
+  detail.querySelector('.hxl-detail-scroll').scrollTop=0;
+  $('hxlProduct').focus({preventScroll:true});
 }
+$('hxlBackResults').addEventListener('click',()=>{
+  const previous=selectedButton;resetSelection();previous?.focus();
+});
 function render(remoteResults=null){
   resetSelection();notice.textContent='';list.replaceChildren();
-  if(key(query.value).length<2){notice.textContent='Escribe al menos dos caracteres de la referencia, marca o descripción.';return;}
-  if(remoteResults===null){notice.textContent='Pulsa Buscar en el conector.';return;}
+  if(key(query.value).length<2){notice.textContent=query.value.trim()?'Escribe al menos dos caracteres.':'Escribe una referencia, marca o descripción para empezar.';return;}
+  if(remoteResults===null){notice.textContent='Pulsa Buscar para ver los productos.';return;}
   const matches=remoteResults;
-  notice.textContent=matches.length?(matches.length===25?'Hasta 25 coincidencias. Puedes afinar la búsqueda.':matches.length+' coincidencias.'):'No hay coincidencias en este CSV.';
+  notice.textContent=matches.length?(matches.length===25?'Hasta 25 coincidencias. Puedes afinar la búsqueda.':matches.length+(matches.length===1?' producto encontrado.':' productos encontrados.')):'No hay coincidencias en este CSV.';
   for(const p of matches){
     const button=document.createElement('button');button.type='button';button.className='hxl-result';
+    button.setAttribute('aria-pressed','false');
+    const main=document.createElement('span');main.className='hxl-result-main';
     const title=document.createElement('strong');title.textContent=p.name+(p.alias&&refKey(p.alias)!==refKey(p.name)?' · '+p.alias:'');
-    const desc=document.createElement('span');const existing=window.HX_VISIO_BUDGET?.lookup(p.name);
-    desc.textContent=[p.brand,p.short_description||p.description,existing?'Ya está en el catálogo':p.conflict?'Referencia ambigua':''].filter(Boolean).join(' · ');
-    button.append(title,desc);button.addEventListener('click',()=>choose(p));list.append(button);
+    const desc=document.createElement('span');desc.className='hxl-result-desc';
+    desc.textContent=[p.brand,p.short_description||p.description].filter(Boolean).join(' · ');
+    const meta=document.createElement('span');meta.className='hxl-result-meta';
+    const price=document.createElement('span');price.className='hxl-result-price';price.textContent=p.pvp?euro.format(p.pvp):'Sin PVP';
+    const stock=document.createElement('span');stock.className='hxl-availability';showAvailability(stock,p.availability);
+    main.append(title,desc);meta.append(price,stock);button.append(main,meta);
+    button.addEventListener('click',()=>choose(p,button));list.append(button);
   }
 }
 $('hxlOpen').addEventListener('click',()=>{dialog.showModal();render();query.focus();});
@@ -147,16 +177,16 @@ remote.addEventListener('submit',async e=>{
     if(!response.ok){
       notice.textContent=data.error||'No se pudo buscar en el conector.';return;
     }
-    source.textContent='Conector Visiotech · tarifa del CSV consultado.';
     render(Array.isArray(data.products)?data.products:[]);
   }catch{if(id===searchId)notice.textContent='No se pudo buscar en el conector.';}
   finally{if(id===searchId){searching=false;action.disabled=false;}}
 });
 detail.addEventListener('submit',e=>{
   e.preventDefault();if(!selected||save.disabled||!detail.reportValidity())return;
-  const {name,brand,pvp,description,short_description,stock,precio_neto_compra,category,family,subcategory}=selected;
+  const {name,brand,pvp,description,short_description,category,family,subcategory}=selected;
+  const stock=({available:'Disponible',low:'Bajo',unavailable:'Agotado'})[selected.availability]||'';
   const qty=Number($('hxlQty').value);
-  const result=window.HX_VISIO_BUDGET.add({name,brand,pvp,description:short_description||description,stock,precio_neto_compra,category,family,subcategory},qty);
+  const result=window.HX_VISIO_BUDGET.add({name,brand,pvp,description:short_description||description,stock,category,family,subcategory},qty);
   if(!result.ok){$('hxlWarning').textContent=result.message;return;}
   resetSelection();
   dialog.close();

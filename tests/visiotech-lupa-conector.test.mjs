@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createHandler} from '../functions/visiotech-lupa.mjs';
+import {createHandler,clasificarDisponibilidad} from '../functions/visiotech-lupa.mjs';
 
 const url='https://www.visiotechsecurity.com/fixture';
 const env={VISIOTECH_CSV_URL:url};
@@ -65,4 +65,14 @@ test('sigue la redirección oficial sin enviar credenciales a otro dominio',asyn
     assert.equal((await h(event('din'))).statusCode,expected);
     assert.equal(calls,callsExpected);
   }
+});
+
+test('stock se convierte en estados y no se devuelve el dato del proveedor',async()=>{
+  for(const [raw,want] of [['+99','available'],['7','available'],['0','unavailable'],['Low','low'],['Out of stock','unavailable'],['','unknown'],['pre-order','unknown']]){
+    assert.equal(clasificarDisponibilidad(raw),want);
+  }
+  const h=createHandler({env,fetchCsv:async()=>new Response('name;brand;pvp;stock;precio_neto_compra\nTEST-POE;Demo;58;177;39')});
+  const body=(await h(event('test poe'))).body;
+  assert.equal(JSON.parse(body).products[0].availability,'available');
+  assert.ok(!body.includes('177')&&!body.includes('39')&&!body.includes('"stock"'));
 });

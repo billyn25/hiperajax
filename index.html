@@ -11,7 +11,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="botones.css?v=HXQ-54">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
-  <link rel="stylesheet" href="visiotech_lupa.css?v=conector-4">
+  <link rel="stylesheet" href="visiotech_lupa.css?v=panel-20261217-1">
   <style>
     @media (max-width: 680px) {
       .budget-card .section-head.budget-head-v2:has(#catalogHealth:not([hidden])) {
@@ -309,29 +309,45 @@
   </div>
 
   <dialog id="hxlDialog" aria-labelledby="hxlTitle">
-    <header class="hxl-head"><h2 id="hxlTitle">Buscar en Visiotech</h2><button id="hxlClose" type="button" class="secondary" aria-label="Cerrar">×</button></header>
-    <p>Busca en el conector original y añade una línea al presupuesto abierto. No cambia el catálogo ni guarda el presupuesto.</p>
-    <form id="hxlRemoteForm">
-      <label>Referencia, marca o descripción <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: POEXT o extensor PoE" maxlength="100"></label>
-      <button id="hxlSearch" type="submit" class="primary">Buscar en el conector</button>
-    </form>
-    <p id="hxlSource" aria-live="polite">Catálogo original de Visiotech.</p>
-    <p id="hxlNotice" role="status" tabindex="-1"></p>
-    <div id="hxlResults" aria-label="Resultados"></div>
-    <form id="hxlDetail" hidden>
-      <h3 id="hxlProduct" tabindex="-1"></h3>
-      <p id="hxlDescription"></p><p id="hxlFamily"></p><p id="hxlExisting"></p>
-      <p id="hxlWarning" role="status"></p>
-      <div class="hxl-actions">
-        <label>Unidades <input type="number" id="hxlQty" min="1" max="9999" step="1" value="1" required></label>
-        <button id="hxlSave" type="submit" class="primary">Añadir al presupuesto</button>
+    <div class="hxl-shell">
+      <header class="hxl-head">
+        <div><p class="hxl-eyebrow">AJAXCALC · CATÁLOGO EXTERNO</p><h2 id="hxlTitle">Buscar en Visiotech</h2></div>
+        <button id="hxlClose" type="button" class="secondary" aria-label="Cerrar">×</button>
+      </header>
+      <form id="hxlRemoteForm">
+        <label for="hxlQuery">Referencia, marca o descripción</label>
+        <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: UPS, RACK-WALL o extensor PoE" maxlength="100">
+        <button id="hxlSearch" type="submit" class="primary">Buscar</button>
+      </form>
+      <div class="hxl-workspace">
+        <section class="hxl-list-panel" aria-label="Resultados de búsqueda">
+          <p id="hxlNotice" role="status" tabindex="-1"></p>
+          <div id="hxlResults" aria-label="Productos encontrados"></div>
+        </section>
+        <aside class="hxl-inspect">
+          <p id="hxlEmptyDetail">Selecciona un producto para ver su ficha y añadirlo al presupuesto.</p>
+          <form id="hxlDetail" hidden>
+            <div class="hxl-detail-scroll">
+              <button id="hxlBackResults" type="button" class="secondary">‹ Volver a resultados</button>
+              <p id="hxlBrand" class="hxl-eyebrow"></p>
+              <h3 id="hxlProduct" tabindex="-1"></h3>
+              <div class="hxl-detail-meta"><strong id="hxlProductPrice"></strong><span id="hxlProductAvailability" class="hxl-availability"></span></div>
+              <p id="hxlDescription"></p><p id="hxlFamily"></p><p id="hxlExisting"></p>
+              <p id="hxlWarning" role="status"></p>
+            </div>
+            <div class="hxl-actions">
+              <label>Unidades <input type="number" id="hxlQty" min="1" max="9999" step="1" value="1" required></label>
+              <button id="hxlSave" type="submit" class="primary">Añadir al presupuesto</button>
+            </div>
+          </form>
+        </aside>
       </div>
-    </form>
+    </div>
   </dialog>
   <script src="app.js?v=descuento-20261217-1"></script>
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=alimentacion-20261120"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
-  <script src="visiotech_lupa.js?v=conector-4-descuento"></script>
+  <script src="visiotech_lupa.js?v=panel-20261217-1"></script>
 </body>
 </html>

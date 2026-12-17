@@ -37,6 +37,14 @@ async function fetchFeed(url,fetchCsv){
   }
   throw new Error();
 }
+export function clasificarDisponibilidad(value){
+  const text=String(value??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  if(/^(?:0+(?:[.,]0+)?|agotado|sin stock|out of stock|unavailable|no disponible|none|zero|no stock)$/.test(text)) return 'unavailable';
+  if(/^(?:low|limited|bajo|poco|poco stock|stock bajo|limited stock)$/.test(text)) return 'low';
+  if(/^(?:available|in stock|stock|en stock|disponible|high|medium|alto|medio|mucho|yes|si)$/.test(text)) return 'available';
+  if(/^[+>]?[\s]*[1-9]\d*(?:[.,]0+)?(?:\s*(?:uds?\.?|unidades|units))?$/.test(text)) return 'available';
+  return 'unknown';
+}
 export async function leerIndice(response) {
   if(!response.ok||Number(response.headers.get('content-length'))>MAX_BYTES||!response.body){
     throw new Error('cabeceras');
@@ -61,8 +69,8 @@ export async function leerIndice(response) {
     }
     const rows=index?.finish()??[];
     if(!rows.length) throw new Error('sin filas');
-    return rows.map(({needle,name,alias,brand,pvp,description,short_description,category,family,subcategory,conflict})=>({
-      needle,name,alias,brand,pvp,description:description.slice(0,800),short_description:short_description.slice(0,320),category,family,subcategory,conflict
+    return rows.map(({needle,name,alias,brand,pvp,description,short_description,category,family,subcategory,conflict,stock})=>({
+      needle,name,alias,brand,pvp,description:description.slice(0,800),short_description:short_description.slice(0,320),category,family,subcategory,conflict,availability:clasificarDisponibilidad(stock)
     }));
   }finally{input.destroy();parser.destroy();}
 }
