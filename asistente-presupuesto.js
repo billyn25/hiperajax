@@ -61,8 +61,24 @@ const detectorName={
  cortina:r=>/DUALCURTAIN/i.test(r)?'DualCurtain Outdoor':/CURTAINPROTECT/i.test(r)?'CurtainProtect':'',
  cristal:r=>/GLASSPROTECT/i.test(r)?'GlassProtect':''
 };
+// Classify the requested equipment role before matching catalogue words.
+const alarmSystem=/^(?:(?:sistemas?|equipos?)\s+de\s+(?:seguridad\s+|intrusion\s+)?alarmas?|alarmas?|panel(?:es)?\s+de\s+(?:control|alarma|intrusion)|central(?:es)?\s+(?:receptora(?:s)?|de alarma)|hub(?:\s*2(?:\s*plus)?)?)\b/;
+const alarmKit=/^(?:kit(?:s)?|pack(?:s)?)\b.*\b(?:alarma|ajax|hub\s*2)\b/;
+const requestLead=/^(?:(?:hola|buenas(?: tardes| dias| noches)?|quiero|querria|necesito|ponme|pon|mete|dame|presupuestame|me(?:\s+puedes)?\s+presupuestas?|un presupuesto(?: para| de)?|presupuesto(?: para| de)?|para presupuestar)[,:.!?\s]+)+/;
+function pastedRequest(value){
+ return String(value??'').replace(/\r/g,'').split('\n').map(line=>line
+  .replace(/^\s*>+\s*/,'').replace(/^\s*\[\d{1,2}:\d{2}[^\]\n]{0,40}\]\s*[^:\n]{1,60}:\s*/,'')
+  .replace(/^\s*(?:[•*–-]\s+|\d{1,2}[.)]\s+)/,'')
+  .replace(/^\s*(?:hola|buen[oa]s(?:\s+d[ií]as|\s+tardes|\s+noches)?)(?:\s+[\p{L}]+)?[,!:]\s*/iu,'').trim()
+ ).filter(line=>line&&!/^(?:(?:gracias|muchas gracias|un saludo|saludos|hola|buenas(?: tardes| dias| noches)?)\s*[.!]*$|(?:enviado desde|mensaje reenviado|de:|para:|asunto:|fecha:|from:|subject:|tel[eé]fono:))/i.test(line))
+ .map(line=>{
+   // Explicit trailing multiplication, not a bare number (which may be capacity).
+   const q=/^(.+?)\s+[x×]\s*(\d{1,2})\s*(?:ud(?:s)?\.?|unidades)?$/i.exec(line);
+   return q&&!/^\d+\s/.test(q[1])?q[2]+' '+q[1]:line;
+ }).join('\n');
+}
 function pick(text,source=data,replaceBrand=false){
- const q=normalize(text).replace(/^(?:(?:hola|quiero|necesito|ponme|pon|mete|dame|presupuestame|presupuesto de)\s+)+/,'').replace(/\s+(?:etc\.?|y demas)$/,'').trim();
+ const q=normalize(text).replace(requestLead,'').replace(/\s+(?:etc\.?|y demas)$/,'').trim();
  const m=qtyRx.exec(q),qty=m?(words[m[1]]??Number(m[1])):1;
  const term=(m?q.slice(m[0].length):q).replace(/^(?:referencia|ref\.?|codigo)\s+/,'').replace(/[.!?]+$/,'');
  const key=compact(term);
@@ -78,6 +94,9 @@ function pick(text,source=data,replaceBrand=false){
  const colour=/\b(negro|negra|blanco|blanca)s?\b/.exec(term)?.[1];
  const sku=source.find(p=>compact(p.ref)===key);
  let kind='general',title=term,candidates=[],pending='',approximate=false,domoAlternatives=false;
+ const wantsKit=alarmKit.test(term);
+ const asAlarmBase=brand==='ajax'&&alarmSystem.test(term)&&!wantsKit;
+ const explicitHub=/\bhub\s*2\b|\bhub\s*plus\b/.test(term);
  const desc=p=>normalize(p.description+' '+p.family);
  const isCentral=p=>/\bcentrales\b/.test(normalize(p.family))&&/^central\s+(?:receptora|de alarma)/.test(normalize(p.description));
  if(sku){title=sku.ref;candidates=available(sku)?[sku]:[];if(!candidates.length)pending='Sin disponibilidad en esta prueba.';kind='referencia';}
@@ -89,6 +108,16 @@ function pick(text,source=data,replaceBrand=false){
  else if(/^(?:sin|no quiero|ya tengo)\b/.test(term)){return null;}
  else if(/^(?:caja|soporte(?: de (?:pared|poste|techo))?) (?:asociada|asociado)$/.test(term)){
   kind='caja-asociada';title=term.startsWith('caja')?'Caja de conexiones':'Soporte de cámara';pending='Elige la cámara a la que corresponde.';
+ }
+ else if(wantsKit){
+  kind='kit-alarma';title='Kit de alarma'+(brand==='ajax'?' Ajax':'');
+  const withPhoto=/\b(?:foto|phod|motioncam)\b/.test(term);
+  const wantsAutonomous=/\b(?:autonom\w*|sin corriente|6\s*v)\b/.test(term);
+  candidates=source.filter(p=>{
+   if(!isProduct(p))return false;
+   const d=normalize(p.description+' '+p.ref);
+   return /^kit de alarma\b/.test(d)&&(!withPhoto||/\b(?:phod|motioncam|fotodetector)\b/.test(d))&&(wantsAutonomous?/\b(?:autonom\w*|6\s*v)\b/.test(d):!/autonom|BATTERYKIT/i.test(d));
+  });
  }
  else if(nvr){
   kind='grabador';title='Grabador'+(channels?' de '+channels+' canales':'')+(brand?' · '+brand.toUpperCase():'');
@@ -104,9 +133,23 @@ function pick(text,source=data,replaceBrand=false){
    return disk.type&&disk.capacity===storage.capacity&&(!storage.ssd||disk.type==='ssd')&&(!storage.hdd||disk.type==='hdd')&&disk.refurbished===storage.refurbished;
   });
  }
- else if(/\b(?:central(?:es)?|hub(?:\s*2(?:\s*plus)?)?|hubplus)\b/.test(term)){
-  kind='central';const h2=/\bhub\s*2\b/.test(term);const plus=/\bplus\b/.test(term);title=h2?'Central Hub 2'+(plus?' Plus':''):'Central de alarma';
-  candidates=source.filter(p=>isProduct(p)&&isCentral(p)&&(!h2||(/^AJ-HUB2-/i.test(p.ref)&&!plus)||(/^AJ-HUB2PLUS-/i.test(p.ref)&&plus)));
+ else if(asAlarmBase||/^(?:central(?:es)?|hub(?:\s*2(?:\s*plus)?)?|hubplus)\b/.test(term)){
+  kind='central';const h2=/\bhub\s*2\b/.test(term);const plus=/\bplus\b/.test(term);title=h2?'Central Hub 2'+(plus?' Plus':''):(asAlarmBase?'Central de alarma Ajax':'Central de alarma');
+  candidates=source.filter(p=>isProduct(p)&&isCentral(p)&&(!explicitHub||(h2&&(/^AJ-HUB2-/i.test(p.ref)&&!plus||/^AJ-HUB2PLUS-/i.test(p.ref)&&plus))||(!h2&&/^AJ-HUBPLUS-/i.test(p.ref))));
+ }
+ else if(/^(?:sirenas?|teclados?|keypad|home\s*siren|street\s*siren)\b/.test(term)){
+  const keypad=/^(?:teclados?|keypad)\b/.test(term);
+  kind=keypad?'teclado-alarma':'sirena-alarma';title=keypad?'Teclado de alarma':'Sirena de alarma';
+  const outer=/\b(?:exterior|outdoor|street\s*siren)\b/.test(term);
+  const inner=/\b(?:interior|home\s*siren)\b/.test(term);
+  const plus=/\bplus\b/.test(term),idReader=/\b(?:rfid|lector|tarjetas?)\b/.test(term);
+  candidates=source.filter(p=>{
+   if(!isProduct(p))return false;
+   const d=normalize(p.description),b=normalize(d+' '+p.ref);
+   return (keypad?/^teclado\b/:/^sirena\b/).test(d)&&(!outer||/\b(?:exterior|outdoor)\b/.test(b))
+    &&(!inner||!(/\b(?:exterior|outdoor)\b/.test(b)&&!/\binterior\b/.test(d)))
+    &&(!plus||/plus/.test(b))&&(!idReader||/\b(?:rfid|lector)\b/.test(d));
+  });
  }
  else if(demand?.photo||/\bmotion\s*cam(?:outdoor)?\b|\bfotodetector(?:es)?\b|(?:detector(?:es)?|sensor(?:es)?)(?:\s+de\s+movimiento)?\s+(?:con|de)\s+foto/.test(term)){
   kind='foto';title='Detector con foto';
@@ -172,30 +215,33 @@ function pick(text,source=data,replaceBrand=false){
  if(colour)candidates=candidates.filter(p=>new RegExp(/negr/.test(colour)?'-b$':'-w$','i').test(p.ref)||normalize(p.description).includes(colour));
  if(required&&kind!=='humo'&&!(kind==='foto'&&required==='phod'))candidates=candidates.filter(p=>required==='2g'?!/-4g-/i.test(p.ref)&&/gprs/i.test(p.description):normalize(p.ref+' '+p.description).includes(required));
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
- const typedExtra=p=>kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
+ const typedExtra=p=>kind==='central'&&asAlarmBase&&!explicitHub&&!/^AJ-HUB2-/i.test(p.ref)?1:kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
  const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
  const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||(kind==='foto'&&!demand?.outside?Number(Boolean(facetas?.item(a).outside))-Number(Boolean(facetas?.item(b).outside)):0)||(kind==='foto'&&!demand?.demand?Number(Boolean(facetas?.item(a).demand))-Number(Boolean(facetas?.item(b).demand)):0)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
  const choices=domoAlternatives?[...all.filter(p=>typeRank(p)===0).slice(0,8),...all.filter(p=>typeRank(p)===1).slice(0,4)]:all.slice(0,12);
- return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:Boolean(profile)||kind==='referencia'||kind==='camara'||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
+ return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:(asAlarmBase&&kind==='central')||/^(?:sirena|teclado)-alarma$/.test(kind)||Boolean(profile)||kind==='referencia'||kind==='camara'||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
 }
 function interpret(text,source=data){
  const matcher=globalThis.ajaxCoincidencias?.build(source);
  return matcher?.interpret(text)??{text,changes:[]};
 }
 function parse(text,source=data,correct=true){
- let corrected=normalize(String(correct?interpret(text,source).text:text).replace(/\n/g,' ; '));
+ const cleaned=pastedRequest(text);
+ let corrected=normalize(String(correct?interpret(cleaned,source).text:cleaned).replace(/\n/g,' ; '));
+ // "Alarma Ajax con central Hub 2" specifies the main product, not two.
+ corrected=corrected.replace(/\b(?:(?:sistema|equipo) de )?alarma(?: de)? ajax\s+con\s+(?:(?:una?|1)\s+)?((?:central(?: de alarma)?\s+)?hub\s*2(?:\s*plus)?)(?![a-z0-9])/g,'$1 Ajax');
  const accessory=/(?:^|\b(?:y|con)\s+|[;+,]\s*)(?:(sus?|las?|los?)\s+)?(cajas?|soportes?)(?:\s+de\s+(conexion(?:es)?|pared|poste|techo))?(?:\s+(compatibles?))?(?:\s+(?:(?:de|para|con)\s+(?:las?\s+)?(camaras?|ellas?)))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$))/g;
  corrected=corrected.replace(accessory,(whole,article,name,mount,compatible,camera)=>{
   if(!camera&&!article&&!mount&&!compatible)return whole;
   const type=name.startsWith('caja')||mount?.startsWith('conexion')?'caja asociada':'soporte'+(mount?' de '+mount:'')+' asociado';
   return '; '+type;
  });
- const chunks=corrected.replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(Boolean);
+ const chunks=corrected.replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(s=>s&&!/^(?:gracias|muchas gracias|por favor|un saludo|saludos)[.!]*$/.test(s));
  // In an Ajax alarm request, "foto sensores" describes the later detector line,
  // not the type of the hub and not a photocell. Do not touch unrelated parts.
  let ajaxAlarm=false;
  const result=chunks.slice(0,10).map(clause=>{
-  if(/\bhub\s*2(?:\s*plus)?\b|\b(?:hub|central)\b[^+;,.]*\bajax\b/.test(clause))ajaxAlarm=true;
+  if(/\bhub\s*2(?:\s*plus)?\b|\b(?:hub|central|alarma)\b[^+;,.]*\bajax\b/.test(clause))ajaxAlarm=true;
   const shorthand=/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/i.test(clause);
   if(shorthand&&(ajaxAlarm||/\bajax\b/.test(clause))&&!/\b(?:fotocelula|barrera|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(clause)){
    clause=clause.replace(/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/gi,'detectores con foto');
@@ -231,7 +277,7 @@ function boxes(camera,source,request='caja'){
   return [];
  }).sort((a,b)=>Number(b.exactRelation)-Number(a.exactRelation)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes};
+if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest};
 
 if(typeof document==='undefined')return;
 const $=id=>document.getElementById('hxaDraft'+id);
@@ -337,8 +383,7 @@ form.addEventListener('submit',e=>{
  const counts=new Map();
  for(const p of source){const key=p.ref.trim().toUpperCase();counts.set(key,(counts.get(key)||0)+1);}
  source=source.filter(p=>counts.get(p.ref.trim().toUpperCase())===1);
- const reading=interpret(input.value,source);
- const parts=parse(reading.text,source,false);
+ const parts=parse(input.value,source);
  if(!parts.length){notice.textContent='Describe el material que necesitas.';return;}
  
  const cameraCount=parts.filter(p=>p.kind==='camara').length;

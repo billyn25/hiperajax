@@ -115,3 +115,20 @@ test('Hub context interprets photo sensors without silently making them outdoor'
  assert.deepEqual(parse('hub2 con 5 fotosensores de exterior',q)[1].choices.map(p=>p.ref),[outHdr.ref]);
  assert.equal(parse('foto sensores para luz ambiente',q)[0].kind,'general');
 });
+test('Pasted Ajax alarm requests separate the main hub from accessories and explicit kits',()=>{
+ const old=p('AJ-HUB-B','Central de alarma profesional - GPRS','available',{family:'Ajax Inalámbrico · Centrales',pvp:65});
+ const hub=p('AJ-HUB2-4G-W','Central receptora de alarma de Ajax - Inalámbrico 868 MHz - 4G','available',{family:'Ajax Inalámbrico · Centrales'});
+ const kit=p('AJ-HUB2KIT4G-PHOD-W','Kit de alarma profesional - 4G - Fotodetector PhOD y teclado');
+ const keypad=p('AJ-KEYPAD-W','Teclado independiente de alarma - Inalámbrico 868 MHz Jeweller');
+ const motion=p('AJ-MOTIONCAM-HDR-W','Fotodetector interior - HDR');
+ const leak=p('AJ-LEAKSPROTECT-W','Detector de inundación - Inalámbrico');
+ const cat=[old,hub,kit,keypad,motion,leak];
+ const exact=parse('quiero una alarma de ajax',cat);
+ assert.equal(exact.length,1);assert.equal(exact[0].choices[0].ref,hub.ref);
+ assert.equal(parse('quiero un teclado para alarma Ajax',cat)[0].choices[0].ref,keypad.ref);
+ assert.equal(parse('kit de alarma Ajax con foto',cat)[0].choices[0].ref,kit.ref);
+ const pasted='[08:30, 17/12/2026] Cliente: Hola, necesito presupuesto para una alarma de Ajax con una central Hub 2 y 5 foto sensores, gracias\n• detector de inundación x2\nUn saludo';
+ const result=parse(pasted,cat);
+ assert.deepEqual(result.map(x=>[x.kind,x.qty,x.choices[0]?.ref]),[['central',1,hub.ref],['foto',5,motion.ref],['inundacion',2,leak.ref]]);
+ assert.deepEqual(parse('central hub2',cat)[0].choices.map(x=>x.ref),[hub.ref]);
+});
