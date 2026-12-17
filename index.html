@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Presupuestador de AJAX · Hiper Antena</title>
-  <link rel="stylesheet" href="style.css?v=coste-puntual-20261217-1">
+  <link rel="stylesheet" href="style.css?v=descuento-20261217-1">
   <link rel="stylesheet" href="explorer.css?v=UI-COMPACT-5">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.4/jspdf.plugin.autotable.min.js"></script>
@@ -308,20 +308,6 @@
     </div>
   </div>
 
-  <dialog id="hxCosteDialog" aria-labelledby="hxCosteTitulo">
-    <form>
-      <h2 id="hxCosteTitulo">Comprobar coste</h2>
-      <p class="hx-coste-ref"></p>
-      <label>Coste unitario sin IVA (€) <input name="coste" type="text" inputmode="decimal" maxlength="14" autocomplete="off"></label>
-      <p class="hx-coste-help">Solo se usa en esta pestaña. No se guarda ni se envía.</p>
-      <p class="hx-coste-error" role="status"></p>
-      <div class="hx-coste-actions">
-        <button type="button" class="secondary" data-coste-cerrar>Cancelar</button>
-        <button type="button" class="secondary" data-coste-borrar hidden>Quitar coste</button>
-        <button type="submit" class="primary">Comprobar</button>
-      </div>
-    </form>
-  </dialog>
   <dialog id="hxlDialog" aria-labelledby="hxlTitle">
     <div class="hxl-shell">
       <header class="hxl-head">
@@ -358,7 +344,7 @@
       </div>
     </div>
   </dialog>
-  <script src="app.js?v=coste-puntual-20261217-1"></script>
+  <script src="app.js?v=descuento-20261217-1"></script>
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=alimentacion-20261120"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
