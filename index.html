@@ -11,6 +11,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="botones.css?v=HXQ-54">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
+  <link rel="stylesheet" href="visiotech_lupa.css?v=1">
 </head>
 <body>
   <header class="header">
@@ -89,6 +90,7 @@
             <span>Rápido</span>
           </span>
         </div>
+<button type="button" id="hxlOpen" class="secondary hxl-entry" aria-haspopup="dialog"><span class="ui-btn-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></span><span>Lupa Visiotech</span></button>
 <div class="normal-select custom-select-box quick-explorer">
           <button type="button" id="btnFamilias" class="family-btn explorer-entry-btn"><span class="ui-btn-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8z"/></svg></span><span>Explorer</span></button>
           <button type="button" id="btnCatalogo" class="catalog-btn" hidden aria-hidden="true" tabindex="-1"><span>Catálogo</span></button>
@@ -285,9 +287,28 @@
     </div>
   </div>
 
-  <script src="app.js?v=precios-inicio-20261215-2"></script>
+  <dialog id="hxlDialog" aria-labelledby="hxlTitle">
+    <header class="hxl-head"><h2 id="hxlTitle">Lupa Visiotech</h2><button id="hxlClose" type="button" class="secondary" aria-label="Cerrar">×</button></header>
+    <p>Busca en el CSV original y añade una línea al presupuesto abierto. No cambia el catálogo ni guarda el presupuesto.</p>
+    <label>CSV original de Visiotech <input id="hxlFile" type="file" accept=".csv,text/csv,text/plain"></label>
+    <p id="hxlSource" aria-live="polite">El archivo se lee solo en tu navegador.</p>
+    <label>Referencia, marca o descripción <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: POEXT o extensor PoE" disabled></label>
+    <p id="hxlNotice" role="status" tabindex="-1"></p>
+    <div id="hxlResults" aria-label="Resultados"></div>
+    <form id="hxlDetail" hidden>
+      <h3 id="hxlProduct" tabindex="-1"></h3>
+      <p id="hxlDescription"></p><p id="hxlFamily"></p><p id="hxlExisting"></p>
+      <p id="hxlWarning" role="status"></p>
+      <div class="hxl-actions">
+        <label>Unidades <input type="number" id="hxlQty" min="1" max="9999" step="1" value="1" required></label>
+        <button id="hxlSave" type="submit" class="primary">Añadir al presupuesto</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="app.js?v=lupa-visiotech-20261217-1"></script>
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=alimentacion-20261120"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
+  <script src="visiotech_lupa.js?v=1"></script>
 </body>
 </html>

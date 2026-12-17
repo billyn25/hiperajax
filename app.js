@@ -164,6 +164,32 @@ function hxQuickAddSumar(ref,qty=1,expectedPvp=null){
 }
 window.HXQ_ADD_PRODUCT=hxQuickAddSumar;
 
+// Alta puntual desde un CSV elegido por el usuario: solo la línea en memoria.
+window.HX_VISIO_BUDGET = {
+  lookup(ref){
+    const p=productos.find(item=>hxRefProducto(item.name)===hxRefProducto(ref));
+    if(!p) return null;
+    try{const cls=window.HXA_EXPLORER_CLASSIFY?.(p.name); if(cls?.found) return cls;}catch(_error){}
+    return {category:p.category,family:p.family,subcategory:p.subcategory};
+  },
+  add(product,qty){
+    const {name,brand,pvp,description,stock,precio_neto_compra}=product||{};
+    if(typeof name!=='string'||!name.trim()||name.length>120||!Number.isFinite(pvp)||pvp<=0||
+      !Number.isInteger(qty)||qty<1||qty>9999){
+      return {ok:false,message:'Revisa la referencia, el PVP y las unidades.'};
+    }
+    const desc=String(description||'').trim();
+    lineas.push({name,brand:String(brand||''),pvp,qty,dto:descuentoActual(),desc,short_description:desc,origen_catalogo:'visio-puntual',stock:String(stock||''),precio_neto_compra:Math.max(0,numero(precio_neto_compra))});
+    render();
+    return {ok:true};
+  },
+  confirm(name,qty){
+    hxToastGlobal(name+' añadido al presupuesto · '+qty+' ud.','ok');
+    hxBajarUltimaLineaPresupuesto();
+  }
+};
+
+
 function normaliza(s){ return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
 
 /* =====================================================
@@ -1527,15 +1553,15 @@ function render(){
     }catch(e){}
     const descripcion = l.manual
       ? `<input class="manual-input desc-input" value="${escapeHtml(l.desc||'')}" placeholder="Descripción" onchange="setLinea(${i},'desc',this.value)">`
-      : `<span class="desc-cell">${escapeHtml((productoCatalogo && productoCatalogo.short_description) || l.short_description || descAuto || l.desc || '')}</span>`;
+      : `<span class="desc-cell">${escapeHtml((l.origen_catalogo==='visio-puntual' ? l.desc : (productoCatalogo && productoCatalogo.short_description) || l.short_description || descAuto || l.desc) || '')}</span>`;
     const pvp = `<input class="price-input editable-pvp" type="number" min="0" step="0.01" value="${Number(l.pvp)||0}" title="Editar PVP solo para este presupuesto. No modifica el CSV." onchange="setLinea(${i},'pvp',this.value)">`;
-    const stockRaw = String((productoCatalogo && productoCatalogo.stock) ?? l.stock ?? '').trim();
+    const stockRaw = String(l.origen_catalogo==='visio-puntual' ? (l.stock ?? '') : ((productoCatalogo && productoCatalogo.stock) ?? l.stock ?? '')).trim();
     const estadoStock = hxEstadoStock(stockRaw);
     const stockHtml = estadoStock.visible ? `<span class="hx-stock-dot ${estadoStock.clase}" title="Stock: ${escapeHtml(estadoStock.texto)}" aria-label="Stock: ${escapeHtml(estadoStock.texto)}"></span>` : '';
     const costeLinea = numero(l.precio_neto_compra);
     const costeCatalogo = numero(productoCatalogo?.precio_neto_compra);
     // Única referencia: precio_neto_compra del CSV, conservada con el mismo nombre en todo el flujo.
-    const costeUnitario = costeLinea > 0 ? costeLinea : costeCatalogo;
+    const costeUnitario = l.origen_catalogo==='visio-puntual' || costeLinea > 0 ? costeLinea : costeCatalogo;
     const cantidad = Math.max(1, numero(l.qty) || 1);
     const descuentoLinea = Math.max(0, Math.min(100, numero(l.dto) || 0));
     const precioFinalUnitario = numero(l.pvp) * (1 - descuentoLinea / 100);
