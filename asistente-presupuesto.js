@@ -8,7 +8,6 @@ const start='central|grabador|nvr\\b|camara|detector|sensor|foto\\s*detector|hub
 const boundary=new RegExp('\\s*[+;,\\n]\\s*|\\s+(?:y|con)\\s+(?=(?:'+number+'\\s+)?(?:'+start+')|'+number+'\\s+(?!(?:canales?|mpx?|megapixels?|puertos?|vatios?|mm|dias?|v|w|tb|gb|teras?|terabytes?|gigas?|gigabytes?)\\b)[a-z])');
 const qtyRx=new RegExp('^('+number+')\\s+');
 const data=[];
-
 const rankStock={available:0,low:1,unknown:2,unavailable:3};
 const format=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 const fmt=n=>format.format(n);
@@ -223,15 +222,15 @@ if(typeof document==='undefined')return;
 const $=id=>document.getElementById('hxaDraft'+id);
 const dialog=$('Dialog'),open=$('Open'),form=$('Form'),input=$('Text'),out=$('Results'),notice=$('Notice'),footer=$('Footer'),total=$('Total'),add=$('Add');
 if(!dialog||!open||!form)return;
-let state=[],source=[];
+let state=[],source=[],pins=new Map();
 const el=(tag,text,className)=>{const a=document.createElement(tag);if(text!==undefined)a.textContent=text;if(className)a.className=className;return a;};
 const stock=p=>({available:'Disponible',low:'Stock bajo',unknown:'Stock por confirmar',unavailable:'Agotada'})[p.stock]||'';
 function reset(){state=[];source=[];out.replaceChildren();notice.textContent='';footer.hidden=true;add.disabled=true;out.scrollTop=0;}
-open.onclick=()=>{reset();input.value='';dialog.showModal();$('Title').focus({preventScroll:true});};
+open.onclick=()=>{reset();pins.clear();input.value='';dialog.showModal();$('Title').focus({preventScroll:true});};
 $('Close').onclick=()=>dialog.close();
-dialog.addEventListener('close',()=>{reset();input.value='';open.focus({preventScroll:true});});
+dialog.addEventListener('close',()=>{reset();pins.clear();input.value='';open.focus({preventScroll:true});});
 input.addEventListener('input',reset);
-function chosen(s){return s&&s.select?.value!==''?s.part.choices[Number(s.select?.value)]??null:null;}
+function chosen(s){const ref=s?.select?.value;return ref?s.part.choices.find(p=>p.ref===ref)??null:null;}
 function units(s){return !s?NaN:s.qty?Number(s.qty.value):units(s.parent);}
 function quantities(){
  return state.map(s=>{const p=chosen(s),q=units(s);return p&&p.stock!=='unavailable'&&Number.isInteger(q)&&q>=1&&q<=99?{...p,qty:q}:null;});
@@ -275,20 +274,34 @@ function draw(s){
  const caption=el('span',p.kind==='caja-asociada'?'Referencia · una por cámara':'Referencia');
  const l=el('label');l.append(caption);s.caption=p.kind==='caja-asociada'?caption:null;
  s.select=el('select');s.select.append(el('option','Elige la referencia'));s.select.firstChild.value='';
- for(const [i,v] of p.choices.entries()){
-  const option=el('option',v.ref+' · '+fmt(v.pvp)+(v.form?' · '+v.form:'')+(v.stock==='unavailable'?' · Agotada':''));option.value=String(i);option.disabled=v.stock==='unavailable';s.select.append(option);
+ for(const v of p.choices){
+  const option=el('option',v.ref+' · '+fmt(v.pvp)+(v.form?' · '+v.form:'')+(v.stock==='unavailable'?' · Agotada':''));option.value=v.ref;option.disabled=v.stock==='unavailable';s.select.append(option);
  }
  const best=p.choices.findIndex(v=>v.stock==='available'||v.stock==='low');
- if(!p.approximate&&best!==-1&&(p.recommend||(p.kind!=='caja-asociada'&&p.choices.length===1)))s.select.value=String(best);
+ const pin=pins.get(s.key), pinned=pin?.ref;
+ const parentRef=chosen(s.parent)?.ref;
+ const pinnedChoice=p.choices.find(v=>v.ref===pinned&&v.stock!=='unavailable'&&(!s.parent||parentRef===pin.parentRef||v.exactRelation));
+ if(pins.has(s.key))s.select.value=pinnedChoice?.ref||'';
+ else if(!p.approximate&&best!==-1&&(p.recommend||(p.kind!=='caja-asociada'&&p.choices.length===1)))s.select.value=p.choices[best].ref;
+
+ s.currentRef=s.select.value;
  l.append(s.select);fields.append(l);card.append(fields);
  const hint=el('p',undefined,'hxad-note hxad-product-note');
  const detail=el('details',undefined,'hxad-detail'), full=el('p');
  detail.append(el('summary','Descripción del catálogo'),full);
  detail.hidden=true;card.append(hint,detail);
- const updateHint=()=>{const v=chosen(s);hint.textContent=v?[String(v.match||v.label||'').slice(0,100),stock(v)].filter(Boolean).join(' · '):p.choices.every(x=>x.stock==='unavailable')?'Accesorio sin stock. Elige otra referencia o color.':'';full.textContent=v?.description||'';detail.hidden=!full.textContent;detail.open=false;};
+ const updateHint=()=>{const v=chosen(s);hint.textContent=v?[String(v.match||v.label||'').slice(0,100),stock(v)].filter(Boolean).join(' · '):pinned&&!pinnedChoice?'La referencia elegida ya no encaja en esta partida.':p.choices.every(x=>x.stock==='unavailable')?'Accesorio sin stock. Elige otra referencia o color.':'';full.textContent=v?.description||'';detail.hidden=!full.textContent;detail.open=false;};
  s.select.onchange=()=>{
+  const previous=pins.get(s.key)?.ref??s.currentRef;
+  pins.set(s.key,{ref:s.select.value,parentRef:chosen(s.parent)?.ref});
+  s.currentRef=s.select.value;
   updateHint();
-  for(const child of state.filter(x=>x.parent===s))updateBoxes(child);
+  for(const child of state.filter(x=>x.parent===s)){
+   const existing=chosen(child);
+   const stillFits=existing&&boxes(chosen(s),source,child.part.term).some(v=>v.ref===existing.ref&&v.stock!=='unavailable'&&v.exactRelation);
+   if(existing&&previous!==s.select.value&&!stillFits)pins.set(child.key,{ref:existing.ref,parentRef:previous});
+   updateBoxes(child);
+  }
   refresh();
  };
  updateHint();
@@ -304,8 +317,7 @@ function updateBoxes(s){
 }
 form.addEventListener('submit',e=>{
  e.preventDefault();reset();
- const api=window.HX_CATALOGO_ASISTENTE;
- source=api?.rows()||[];
+ source=window.HX_CATALOGO_ASISTENTE?.rows()||[];
  if(!source.length){notice.textContent='El catálogo filtrado no está disponible.';return;}
  const counts=new Map();
  for(const p of source){const key=p.ref.trim().toUpperCase();counts.set(key,(counts.get(key)||0)+1);}
@@ -317,13 +329,17 @@ form.addEventListener('submit',e=>{
  const cameraCount=parts.filter(p=>p.kind==='camara').length;
  const accessoryPart=parts.find(p=>p.kind==='caja-asociada');
  let previousCamera;
+ const keys=new Map();
  for(const part of parts){
-  const s={part,card:el('section',undefined,'hxad-card'),parent:part.kind==='caja-asociada'&&cameraCount===1?previousCamera:null};
+  const stem=part.kind+'|'+part.term;
+  const count=(keys.get(stem)||0)+1;keys.set(stem,count);
+  const s={part,key:stem+'|'+count,card:el('section',undefined,'hxad-card'),parent:part.kind==='caja-asociada'&&cameraCount===1?previousCamera:null};
   if(part.kind==='caja-asociada'&&cameraCount>1)part.pending='Hay varios grupos de cámaras. Indica los soportes por grupo.';
   if(part.kind==='camara'&&cameraCount===1&&accessoryPart){
    const viable=p=>boxes(p,source,accessoryPart.term).some(b=>b.stock==='available'||b.stock==='low');
    part.choices.sort((a,b)=>Number(viable(b))-Number(viable(a)));
   }
+  
   state.push(s);if(part.kind==='camara')previousCamera=s;
   if(s.parent)updateBoxes(s);else draw(s);
   out.append(s.card);
