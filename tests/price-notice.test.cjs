@@ -12,7 +12,7 @@ const cloud=slice("(()=>{\n  const HX_LISTAR_ENDPOINT_413", "(()=>{\n  const HX_
 const simulate=Function('assert','catalogFirst',`
  return (async()=>{
  const events={},shown=[]; let productsLoaded=false,productos=[],lineas=[],leerListaPresupuestos,requests=0,resolveCloud;
- const el=()=>({hidden:true,textContent:'',innerHTML:'',classList:{add(){},remove(){}},removeAttribute(){},setAttribute(){}});
+ const el=()=>({hidden:true,textContent:'',innerHTML:'',attrs:{},classList:{add(){},remove(){}},removeAttribute(k){delete this.attrs[k]},setAttribute(k,v){this.attrs[k]=v}});
  const nodes={catalogHealth:el(),catalogDiagnosticBody:el(),catalogDiagnosticSubtitle:el(),catalogDiagnosticModal:el()};
  const window={addEventListener:(name,fn)=>(events[name]??=[]).push(fn),dispatchEvent:e=>{for(const cb of events[e.type]||[])cb(e)}};
  const document={getElementById:id=>nodes[id],addEventListener(){},body:el()};
@@ -36,7 +36,8 @@ const simulate=Function('assert','catalogFirst',`
  resolveCloud({ok:true,json:async()=>({ok:true,presupuestos:[{mongoId:'P1',numero:'P1',lineas:[{name:'POE-PRUEBA',pvp:20,qty:1}]}]})});
  await boot;
  if(!catalogFirst)hydrate();
- assert.match(nodes.catalogHealth.textContent,/Diferencias de precios/);
+ assert.ok(nodes.catalogHealth.innerHTML.includes('>1</span>'));
+ assert.equal(nodes.catalogHealth.attrs['aria-label'],'Ver 1 aviso de precios');
  assert.equal(nodes.catalogHealth.hidden,false);
  assert.equal(shown.length,1);
  assert.equal(nodes.catalogDiagnosticModal.hidden,true);

@@ -9013,3 +9013,44 @@ body:not(.light-mode) #pmModal .pmx-date-range input::-webkit-datetime-edit-year
   #pmModal.pm-mobile-preview.pm-has-selection #pmDelete{order:5!important;grid-column:1/-1!important;margin-top:3px!important;height:38px!important;min-height:38px!important;color:#ffffff!important;border-color:color-mix(in srgb,#9a4b52 36%,var(--hx-app-line-soft))!important;}
   body:not(.light-mode) #pmModal.pm-mobile-preview.pm-has-selection #pmDelete{color:#f0c7cb!important;}
 }
+
+/* Contador de avisos junto al título, sin una fila de acciones adicional. */
+.budget-title-line{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+}
+.budget-title-line #catalogHealth[hidden]{display:none!important}
+.budget-title-line #catalogHealth.is-warn{
+  min-height:44px!important;
+  min-width:44px!important;
+  padding:0!important;
+  margin:0!important;
+  border:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  color:#805701!important;
+  outline-offset:2px;
+}
+.budget-title-line #catalogHealth.is-warn:focus-visible{
+  outline:2px solid currentColor!important;
+}
+.budget-title-line .catalog-health-badge{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:4px 7px;
+  border:1px solid #e5c15b;
+  border-radius:999px;
+  background:#fff8df;
+  color:inherit;
+}
+.budget-title-line .catalog-health-count{color:inherit;font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
+.budget-title-line .catalog-health-badge svg{width:15px;height:15px;flex:none}
+body:not(.light-mode) .budget-title-line #catalogHealth.is-warn{color:#ffd978!important;background:transparent!important}
+body:not(.light-mode) .budget-title-line .catalog-health-badge{border-color:rgba(233,168,59,.42);background:rgba(233,168,59,.12)}
+@media(max-width:540px){
+  .budget-card .budget-head-v2{flex-direction:column!important;align-items:stretch!important}
+  .budget-card .budget-toolbar.header-toolbar{justify-content:space-between!important}
+}

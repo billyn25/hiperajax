@@ -5336,7 +5336,7 @@ function hxEnsureCatalogDiagnosticUI(){
       }
     });
     const preview = document.getElementById('previewProducto');
-    const budgetHeading = document.querySelector('.budget-head-title');
+    const budgetHeading = document.querySelector('.budget-title-line');
     if(budgetHeading) budgetHeading.appendChild(status);
     else if(preview && preview.parentNode) preview.insertAdjacentElement('afterend', status);
   }
@@ -5524,6 +5524,8 @@ function hxDiagnosticarCatalogo(opciones={}){
   status.classList.remove('is-checking','is-ok','is-warn','is-error');
   status.removeAttribute('aria-disabled');
   status.removeAttribute('title');
+  status.removeAttribute('aria-label');
+  status.removeAttribute('aria-haspopup');
   status.removeAttribute('role');
   status.removeAttribute('tabindex');
   status.hidden = false;
@@ -5535,8 +5537,11 @@ function hxDiagnosticarCatalogo(opciones={}){
     status.tabIndex=0;
   }else if(totalAvisos){
     status.classList.add('is-warn');
-    status.textContent=`⚠ Diferencias de precios (${totalAvisos})`;
-    status.title='Ver diferencias de precios y avisos de revisión';
+    status.innerHTML='<span class="catalog-health-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4.8 2.8 18a1.6 1.6 0 0 0 1.4 2.4h15.6a1.6 1.6 0 0 0 1.4-2.4L13.7 4.8a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3.2v.1"/></svg><span class="catalog-health-count">'+Number(totalAvisos)+'</span></span>';
+    const label=`Ver ${totalAvisos} aviso${totalAvisos===1?'':'s'} de precios`;
+    status.setAttribute('aria-label',label);
+    status.setAttribute('aria-haspopup','dialog');
+    status.title=label;
     status.setAttribute('role','button');
     status.tabIndex=0;
   }else{
