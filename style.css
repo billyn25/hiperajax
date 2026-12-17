@@ -9065,3 +9065,29 @@ body.light-mode .budget-card #tbody .dto-input.hx-descuento-alto:focus{
   color:#342400!important;
   border-color:#bd880b!important;
 }
+
+/* Comprobación local de un coste introducido para una línea de Visiotech. */
+.budget-card #tbody button.hx-coste-check{
+  display:inline-flex;max-width:100%;margin:4px 0 0 5px;padding:3px 6px!important;
+  background:transparent!important;color:inherit!important;border:1px solid currentColor!important;
+  box-shadow:none!important;font-size:10px;font-weight:650;white-space:normal;
+}
+#hxCosteDialog{
+  width:min(440px,calc(100% - 24px));max-width:none;padding:17px;border-radius:12px;
+  border:1px solid #80978b;color:#eff7f2;background:#192722;color-scheme:dark;
+}
+body.light-mode #hxCosteDialog{color:#17271f;background:#fff;color-scheme:light}
+#hxCosteDialog::backdrop{background:#15292180}
+#hxCosteDialog h2{margin:0 0 5px}
+#hxCosteDialog .hx-coste-ref{font-weight:750;margin:0 0 12px;overflow-wrap:anywhere}
+#hxCosteDialog label{display:grid;gap:4px;color:inherit}
+#hxCosteDialog input{
+  background:#253932!important;color:#eff7f2!important;border:1px solid #789082!important;
+  width:100%;min-height:44px;font-size:16px!important;margin:0;
+}
+body.light-mode #hxCosteDialog input{background:#fff!important;color:#17271f!important}
+#hxCosteDialog .hx-coste-help,#hxCosteDialog .hx-coste-error{font-size:.84rem;margin:.5rem 0}
+#hxCosteDialog .hx-coste-error:not(:empty){border-left:3px solid #c98d37;padding-left:.5rem}
+#hxCosteDialog .hx-coste-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.45rem;margin-top:.7rem}
+#hxCosteDialog .hx-coste-actions button{min-height:44px}
+#hxCosteDialog [hidden]{display:none!important}
