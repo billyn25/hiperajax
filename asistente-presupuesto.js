@@ -243,11 +243,20 @@ function parse(text,source=data,correct=true){
  const result=chunks.slice(0,10).map(clause=>{
   if(/\bhub\s*2(?:\s*plus)?\b|\b(?:hub|central|alarma)\b[^+;,.]*\bajax\b/.test(clause))ajaxAlarm=true;
   const shorthand=/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/i.test(clause);
-  if(shorthand&&(ajaxAlarm||/\bajax\b/.test(clause))&&!/\b(?:fotocelula|barrera|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(clause)){
+  const onDemand=/\b(?:bajo demanda|a demanda|a peticion|phod)\b/.test(clause);
+  if(shorthand&&(ajaxAlarm||onDemand||/\bajax\b/.test(clause))&&!/\b(?:fotocelula|barrera|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(clause)){
    clause=clause.replace(/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/gi,'detectores con foto');
-   if(!/\bajax\b/.test(clause))clause+=' Ajax';
+   if(ajaxAlarm&&!/\bajax\b/.test(clause))clause+=' Ajax';
   }
-  return pick(clause,source);
+  const part=pick(clause,source);
+  // Carry the central's meaning forward, even when the original text
+  // used an unbranded or misspelled description instead of "Hub Ajax".
+  if(part?.kind==='central'){
+   const brand=part.brand;
+   if(brand)ajaxAlarm=brand==='ajax';
+   else if(part.choices.length&&part.choices.every(p=>/^ajax(?: systems)?$/i.test(p.brand)))ajaxAlarm=true;
+  }
+  return part;
  }).filter(Boolean);
  if(chunks.length>10)result.push({title:'Resto de la lista',qty:1,choices:[],pending:'Divide este pedido en dos búsquedas.'});
  const cameras=result.reduce((a,x)=>a+(x.kind==='camara'?x.qty:0),0);
@@ -377,7 +386,7 @@ function updateBoxes(s){
  draw(s);
 }
 form.addEventListener('submit',e=>{
- e.preventDefault();reset();
+ e.preventDefault();if(document.activeElement===input)input.blur();reset();
  source=window.HX_CATALOGO_ASISTENTE?.rows()||[];
  if(!source.length){notice.textContent='El catálogo filtrado no está disponible.';return;}
  const counts=new Map();

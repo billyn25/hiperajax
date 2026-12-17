@@ -132,3 +132,15 @@ test('Pasted Ajax alarm requests separate the main hub from accessories and expl
  assert.deepEqual(result.map(x=>[x.kind,x.qty,x.choices[0]?.ref]),[['central',1,hub.ref],['foto',5,motion.ref],['inundacion',2,leak.ref]]);
  assert.deepEqual(parse('central hub2',cat)[0].choices.map(x=>x.ref),[hub.ref]);
 });
+test('The iPhone example retains the context of a misspelled generic central and only offers on-demand photos',()=>{
+ const hub=p('AJ-HUB2-4G-W','Central receptora de alarma de Ajax - Inalámbrico 868 MHz - 4G','available',{family:'Ajax Inalámbrico · Centrales'});
+ const inHdr=p('AJ-MOTIONCAM-HDR-W','Fotodetector interior - HDR');
+ const inPhod=p('AJ-MOTIONCAM-HDR-PHOD-W','Fotodetector interior - HDR - Foto bajo demanda');
+ const outside=p('AJ-MOTIONCAMOUTDOOR-PHOD-W','Fotodetector exterior - Foto bajo demanda');
+ const q=[hub,inHdr,inPhod,outside];
+ const parts=parse('quiero una central de alamarma con 6 foto sensores bajo demanda',q);
+ assert.deepEqual(parts.map(p=>[p.qty,p.kind]),[[1,'central'],[6,'foto']]);
+ assert.deepEqual(parts[1].choices.map(p=>p.ref),[inPhod.ref,outside.ref]);
+ assert.deepEqual(parse('central de alarma y 6 foto sensores de exterior bajo demanda',q)[1].choices.map(p=>p.ref),[outside.ref]);
+ assert.equal(parse('fotosensores para luz ambiente',q)[0].kind,'general');
+});

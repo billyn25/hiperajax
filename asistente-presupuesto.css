@@ -64,3 +64,18 @@ body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:
 }
 #hxaDraftDialog .hxad-facets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 #hxaDraftDialog .hxad-facets button{background:var(--ad-bg)!important;color:var(--ad-fg)!important;border-color:var(--ad-line)!important;box-shadow:none!important;margin:0}
+@media(max-width:699px){
+ #hxaDraftDialog{inline-size:calc(100% - 24px);max-inline-size:calc(100vw - 24px);overflow-x:hidden}
+ #hxaDraftDialog .hxad-head h2,#hxaDraftForm,#hxaDraftResults,#hxaDraftFooter{min-inline-size:0}
+ #hxaDraftDialog #hxaDraftText,
+ #hxaDraftDialog .hxad-fields :is(input,select){font-size:17px!important;line-height:1.25}
+ #hxaDraftDialog #hxaDraftText{min-inline-size:0}
+ #hxaDraftDialog .hxad-fields input{width:3.3em;box-sizing:border-box}
+ #hxaDraftForm{grid-template-columns:minmax(0,1fr) auto}
+ #hxaDraftFooter{flex-wrap:wrap}
+ #hxaDraftAdd{max-inline-size:100%;white-space:normal}
+}
+@media(max-width:350px){
+ #hxaDraftForm{grid-template-columns:minmax(0,1fr)}
+ #hxaDraftForm button{justify-self:end}
+}
