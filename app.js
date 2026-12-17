@@ -87,6 +87,29 @@ function hxEstadoStock(stockRaw){
   return {visible:true, clase:'is-low', texto:raw};
 }
 
+function hxFamiliaAjax(product){
+  if(!product) return null;
+  const brand=normaliza(product.brand||product.marca).trim();
+  const context=[product.category,product.family,product.subcategory,product.familia,product.categoria]
+    .map(value=>normaliza(value).trim()).filter(Boolean);
+  if(/^ajax(?: systems)?$/.test(brand)||context.some(value=>/^ajax(?:$|[\s/›>:-])/.test(value))
+    || /^AJ[-_]/i.test(String(product.name||'').trim())) return true;
+  return (brand||context.length) ? false : null;
+}
+function hxPuedeAvisarDescuento(line,product){
+  if(!line||line.manual||line.separador) return false;
+  const propia=typeof line.es_familia_ajax==='boolean' ? line.es_familia_ajax : hxFamiliaAjax(line);
+  const catalogo=hxFamiliaAjax(product);
+  if(propia===true||catalogo===true)return false;
+  return propia===false||catalogo===false;
+}
+function hxPintarAvisoDescuento(campo, fueraAjax){
+  const aviso=fueraAjax && Number(campo.value)>50;
+  campo.classList.toggle('hx-descuento-alto',aviso);
+  campo.title=aviso?'Descuento superior al 50 % en un producto fuera de Ajax':'Descuento de esta línea (%)';
+  campo.setAttribute('aria-label',campo.title);
+}
+
 function addProductoObj(p, qty=1, dto=null){
   if(!p) return false;
   const descReal = hxDescripcionCortaProducto(p);
@@ -94,7 +117,7 @@ function addProductoObj(p, qty=1, dto=null){
   if(!descFinal){
     try{ descFinal = String((descripcionProducto(p) || {}).desc || '').trim(); }catch(e){}
   }
-  lineas.push({name:p.name, brand:p.brand||'', pvp:p.pvp, desc:descFinal, short_description:String(p.short_description||'').trim(), origen_catalogo:String(p.origen_catalogo||''), stock:p.stock??'', precio_neto_compra:numero(p.precio_neto_compra)||0, qty:Math.max(1,Number(qty)||1), dto:dto===null ? descuentoActual() : (Number(dto)||0)});
+  lineas.push({name:p.name, brand:p.brand||'', es_familia_ajax:hxFamiliaAjax(p), pvp:p.pvp, desc:descFinal, short_description:String(p.short_description||'').trim(), origen_catalogo:String(p.origen_catalogo||''), stock:p.stock??'', precio_neto_compra:numero(p.precio_neto_compra)||0, qty:Math.max(1,Number(qty)||1), dto:dto===null ? descuentoActual() : (Number(dto)||0)});
   registrarReciente(p.name);
   hxBajarUltimaLineaPresupuesto();
   return true;
@@ -179,7 +202,7 @@ window.HX_VISIO_BUDGET = {
       return {ok:false,message:'Revisa la referencia, el PVP y las unidades.'};
     }
     const desc=String(description||'').trim();
-    lineas.push({name,brand:String(brand||''),pvp,qty,dto:descuentoActual(),desc,short_description:desc,origen_catalogo:'visio-puntual',stock:String(stock||''),precio_neto_compra:Math.max(0,numero(precio_neto_compra))});
+    lineas.push({name,brand:String(brand||''),es_familia_ajax:hxFamiliaAjax(product),pvp,qty,dto:descuentoActual(),desc,short_description:desc,origen_catalogo:'visio-puntual',stock:String(stock||''),precio_neto_compra:Math.max(0,numero(precio_neto_compra))});
     render();
     return {ok:true};
   },
@@ -1571,7 +1594,10 @@ function render(){
     const avisoCoste = bajoCoste
       ? `<span class="hx-cost-warning" title="Precio final unitario ${fmt.format(precioFinalUnitario)} inferior al coste ${fmt.format(costeUnitario)}">⚠ Venta bajo coste</span>`
       : '';
-    return `<tr class="${[l.manual?'manual-row':'',bajoCoste?'hx-bajo-coste':''].filter(Boolean).join(' ')}" data-linea-index="${i}" data-coste-unitario="${costeUnitario}" data-precio-final-unitario="${precioFinalUnitario}"${bajoCoste?` title="Aviso: total de línea ${fmt.format(total)} inferior al coste total ${fmt.format(costeTotalLinea)}"`:''}><td class="product-cell"><span class="hx-product-ref">${producto}</span>${stockHtml}${avisoCoste}</td><td>${descripcion}</td><td class="num">${pvp}</td><td class="num qty-cell"><div class="line-qty-stepper"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},-1)" title="Bajar cantidad">−</button><input class="qty-input line-qty-input" type="number" min="1" value="${l.qty}" onchange="setLinea(${i},'qty',this.value)"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},1)" title="Subir cantidad">+</button></div></td><td class="num"><input class="dto-input" type="number" min="0" max="100" step="0.01" value="${l.dto||0}" onchange="setLinea(${i},'dto',this.value)"></td><td class="num"><b>${fmt.format(total)}</b></td><td class="num row-actions"><button type="button" class="drag-btn" title="Mantén y arrastra para mover" aria-label="Mover línea"><span></span><span></span><span></span></button><button class="trash" onclick="delLinea(${i})" title="Eliminar línea" aria-label="Eliminar línea"><span class="ui-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></svg></span></button></td></tr>`;
+    const fueraAjax=hxPuedeAvisarDescuento(l,productoCatalogo);
+    const descuentoAlto=fueraAjax && descuentoLinea>50;
+    const etiquetaDescuento=descuentoAlto?'Descuento superior al 50 % en un producto fuera de Ajax':'Descuento de esta línea (%)';
+    return `<tr class="${[l.manual?'manual-row':'',bajoCoste?'hx-bajo-coste':''].filter(Boolean).join(' ')}" data-linea-index="${i}" data-coste-unitario="${costeUnitario}" data-precio-final-unitario="${precioFinalUnitario}"${bajoCoste?` title="Aviso: total de línea ${fmt.format(total)} inferior al coste total ${fmt.format(costeTotalLinea)}"`:''}><td class="product-cell"><span class="hx-product-ref">${producto}</span>${stockHtml}${avisoCoste}</td><td>${descripcion}</td><td class="num">${pvp}</td><td class="num qty-cell"><div class="line-qty-stepper"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},-1)" title="Bajar cantidad">−</button><input class="qty-input line-qty-input" type="number" min="1" value="${l.qty}" onchange="setLinea(${i},'qty',this.value)"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},1)" title="Subir cantidad">+</button></div></td><td class="num"><input class="dto-input${descuentoAlto?' hx-descuento-alto':''}" type="number" min="0" max="100" step="0.01" value="${l.dto||0}" title="${etiquetaDescuento}" aria-label="${etiquetaDescuento}" oninput="hxPintarAvisoDescuento(this,${fueraAjax})" onchange="setLinea(${i},'dto',this.value)"></td><td class="num"><b>${fmt.format(total)}</b></td><td class="num row-actions"><button type="button" class="drag-btn" title="Mantén y arrastra para mover" aria-label="Mover línea"><span></span><span></span><span></span></button><button class="trash" onclick="delLinea(${i})" title="Eliminar línea" aria-label="Eliminar línea"><span class="ui-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></svg></span></button></td></tr>`;
   }).join('');
   const c=calc();
   $('#subtotalBruto').textContent=fmt.format(c.subtotalBruto);

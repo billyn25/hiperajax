@@ -154,9 +154,9 @@ remote.addEventListener('submit',async e=>{
 });
 detail.addEventListener('submit',e=>{
   e.preventDefault();if(!selected||save.disabled||!detail.reportValidity())return;
-  const {name,brand,pvp,description,short_description,stock,precio_neto_compra}=selected;
+  const {name,brand,pvp,description,short_description,stock,precio_neto_compra,category,family,subcategory}=selected;
   const qty=Number($('hxlQty').value);
-  const result=window.HX_VISIO_BUDGET.add({name,brand,pvp,description:short_description||description,stock,precio_neto_compra},qty);
+  const result=window.HX_VISIO_BUDGET.add({name,brand,pvp,description:short_description||description,stock,precio_neto_compra,category,family,subcategory},qty);
   if(!result.ok){$('hxlWarning').textContent=result.message;return;}
   resetSelection();
   dialog.close();

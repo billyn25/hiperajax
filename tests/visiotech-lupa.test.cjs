@@ -28,17 +28,18 @@ test('sale sin importar un formato equivocado ni usar coste/decuento como PVP',(
   assert.equal(parse('name;pvp\nTEST;Bajo consulta')[0].pvp,0);
 });
 test('alta puntual cambia solo líneas del presupuesto abierto y usa DTO, PVP y coste de la fila',()=>{
-  const src=fs.readFileSync(require.resolve('../app.js'),'utf8').match(/window.HX_VISIO_BUDGET = \{[\s\S]*?\n\};/)[0];
+  const app=fs.readFileSync(require.resolve('../app.js'),'utf8');
+  const src=app.slice(app.indexOf('function hxFamiliaAjax('),app.indexOf('function addProductoObj('))+app.match(/window.HX_VISIO_BUDGET = \{[\s\S]*?\n\};/)[0];
   let rendered=0;
   const productos=[{name:'POEXT',family:'Switches'}];
   const lineas=[{name:'anterior',qty:1,pvp:30}];
-  const ctx={window:{}, productos,lineas,descuentoActual:()=>12,numero:Number,hxRefProducto:x=>x.toUpperCase(),render:()=>rendered++};
+  const ctx={window:{}, productos,lineas,descuentoActual:()=>12,numero:Number,normaliza:s=>String(s||'').toLowerCase(),hxRefProducto:x=>x.toUpperCase(),render:()=>rendered++};
   vm.runInNewContext(src,ctx);
   const api=ctx.window.HX_VISIO_BUDGET;
   assert.equal(api.lookup('poext').family,'Switches');
   assert.equal(api.add({name:'POEXT-4GE-DIN',brand:'Safire',description:'Original',pvp:48,precio_neto_compra:38,stock:'7'},2).ok,true);
   assert.equal(api.add({name:'OTRO',pvp:3},1.5).ok,false);
-  assert.deepEqual(JSON.parse(JSON.stringify(lineas)),[{name:'anterior',qty:1,pvp:30},{name:'POEXT-4GE-DIN',brand:'Safire',pvp:48,qty:2,dto:12,desc:'Original',short_description:'Original',origen_catalogo:'visio-puntual',stock:'7',precio_neto_compra:38}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(lineas)),[{name:'anterior',qty:1,pvp:30},{name:'POEXT-4GE-DIN',brand:'Safire',es_familia_ajax:false,pvp:48,qty:2,dto:12,desc:'Original',short_description:'Original',origen_catalogo:'visio-puntual',stock:'7',precio_neto_compra:38}]);
   assert.equal(productos.length,1);assert.equal(rendered,1);
 });
 test('también puede encontrarse por el SKU alternativo del proveedor',()=>{

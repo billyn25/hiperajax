@@ -9054,3 +9054,14 @@ body:not(.light-mode) .budget-title-line .catalog-health-badge{border-color:rgba
   .budget-card .budget-head-v2{flex-direction:column!important;align-items:stretch!important}
   .budget-card .budget-toolbar.header-toolbar{justify-content:space-between!important}
 }
+
+/* Solo el campo de descuento de productos ajenos a la familia Ajax. */
+body .budget-card #tbody .dto-input.hx-descuento-alto,
+body.light-mode .budget-card #tbody .dto-input.hx-descuento-alto,
+body .budget-card #tbody .dto-input.hx-descuento-alto:focus,
+body.light-mode .budget-card #tbody .dto-input.hx-descuento-alto:focus{
+  background:#ffe78a!important;
+  background-image:none!important;
+  color:#342400!important;
+  border-color:#bd880b!important;
+}
