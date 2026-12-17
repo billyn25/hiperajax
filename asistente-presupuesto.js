@@ -127,10 +127,10 @@ function interpret(text,source=data){
 }
 function parse(text,source=data,correct=true){
  let corrected=normalize(String(correct?interpret(text,source).text:text).replace(/\n/g,' ; '));
- const accessory=/(?:^|\b(?:y|con)\s+|[;+,]\s*)(?:(sus?|las?|los?)\s+)?(cajas?|soportes?)(?:\s+de\s+(conexiones|pared|poste|techo))?(?:\s+(?:de|para)\s+(?:las?\s+)?(camaras?))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$))/g;
- corrected=corrected.replace(accessory,(whole,article,name,mount,camera)=>{
-  if(!camera&&!article&&!mount)return whole;
-  const type=name.startsWith('caja')||mount==='conexiones'?'caja asociada':'soporte'+(mount?' de '+mount:'')+' asociado';
+ const accessory=/(?:^|\b(?:y|con)\s+|[;+,]\s*)(?:(sus?|las?|los?)\s+)?(cajas?|soportes?)(?:\s+de\s+(conexion(?:es)?|pared|poste|techo))?(?:\s+(compatibles?))?(?:\s+(?:(?:de|para|con)\s+(?:las?\s+)?(camaras?|ellas?)))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$))/g;
+ corrected=corrected.replace(accessory,(whole,article,name,mount,compatible,camera)=>{
+  if(!camera&&!article&&!mount&&!compatible)return whole;
+  const type=name.startsWith('caja')||mount?.startsWith('conexion')?'caja asociada':'soporte'+(mount?' de '+mount:'')+' asociado';
   return '; '+type;
  });
  const chunks=corrected.replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(Boolean);

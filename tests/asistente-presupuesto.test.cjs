@@ -68,3 +68,13 @@ test('Generic supports refer back to the turret cameras even after a disk',()=>{
  assert.deepEqual(boxes(cam.choices[0],rows,ac.term).map(x=>[x.ref,x.exactRelation]),[[mount.ref,false]]);
  assert.deepEqual(boxes(cam.choices[0],rows,'soporte de techo asociado'),[]);
 });
+test('Connection support is a box; a compatible support does not assume a box',()=>{
+ for(const term of ['su soporte de conexión','soportes de conexion','sus cajas de conexiones']){
+  const [,ac]=parse('5 cámaras bullet de 8 MP y '+term,cat);
+  assert.equal(ac.term,'caja asociada',term);
+ }
+ for(const term of ['soportes compatibles','los soportes compatibles con las cámaras','sus soportes para las cámaras']){
+  const [,ac]=parse('5 cámaras bullet de 8 MP y '+term,cat);
+  assert.equal(ac.term,'soporte asociado',term);
+ }
+});
