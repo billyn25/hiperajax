@@ -87,9 +87,10 @@ function find(products,query){
 if(typeof module!=='undefined' && module.exports) module.exports={parse,find};
 if(typeof document==='undefined') return;
 const $=id=>document.getElementById(id);
-const dialog=$('hxlDialog'), file=$('hxlFile'), query=$('hxlQuery'), list=$('hxlResults');
+const dialog=$('hxlDialog'), query=$('hxlQuery'), list=$('hxlResults');
 const source=$('hxlSource'), notice=$('hxlNotice'), detail=$('hxlDetail'), save=$('hxlSave');
-let rows=[], selected=null, loadId=0;
+const remote=$('hxlRemoteForm'), access=$('hxlAccess'), secret=$('hxlKey'), action=$('hxlSearch');
+let selected=null, searchId=0, searching=false;
 const euro=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 function resetSelection(){ selected=null;detail.hidden=true; }
 function choose(p){
@@ -106,11 +107,11 @@ function choose(p){
   detail.hidden=false;
   $('hxlProduct').focus();
 }
-function render(){
+function render(remoteResults=null){
   resetSelection();notice.textContent='';list.replaceChildren();
-  if(!rows.length){notice.textContent='Carga el CSV original para empezar.';return;}
   if(key(query.value).length<2){notice.textContent='Escribe al menos dos caracteres de la referencia, marca o descripción.';return;}
-  const matches=find(rows,query.value);
+  if(remoteResults===null){notice.textContent='Pulsa Buscar en el conector.';return;}
+  const matches=remoteResults;
   notice.textContent=matches.length?(matches.length===25?'Hasta 25 coincidencias. Puedes afinar la búsqueda.':matches.length+' coincidencias.'):'No hay coincidencias en este CSV.';
   for(const p of matches){
     const button=document.createElement('button');button.type='button';button.className='hxl-result';
@@ -120,23 +121,35 @@ function render(){
     button.append(title,desc);button.addEventListener('click',()=>choose(p));list.append(button);
   }
 }
-$('hxlOpen').addEventListener('click',()=>{dialog.showModal();render();(rows.length?query:file).focus();});
+$('hxlOpen').addEventListener('click',()=>{dialog.showModal();render();query.focus();});
 $('hxlClose').addEventListener('click',()=>dialog.close());
-file.addEventListener('change',async()=>{
-  const id=++loadId, input=file.files?.[0];if(!input)return;
-  rows=[];list.replaceChildren();resetSelection();query.disabled=true;source.textContent='Leyendo CSV…';
-  try{
-    if(input.size>40*1024*1024) throw new Error('El CSV supera 40 MB.');
-    const bytes=await input.arrayBuffer();
-    let data;try{data=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{data=new TextDecoder('windows-1252').decode(bytes);}
-    const parsed=parse(data);if(id!==loadId)return;
-    if(!parsed.length) throw new Error('No se encontraron referencias en el CSV.');
-    rows=parsed;source.textContent=input.name+' · '+rows.length.toLocaleString('es-ES')+' referencias · PVP del archivo';
-    query.disabled=false;render();query.focus();
-  }catch(e){if(id===loadId){source.textContent=e.message;notice.textContent='';}}
-  finally{if(id===loadId)file.value='';}
+query.addEventListener('input',()=>{
+  ++searchId;searching=false;action.disabled=false;
+  render();
 });
-query.addEventListener('input',render);
+remote.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(searching || key(query.value).length<2){if(!searching)render();return;}
+  const token=secret.value.trim();
+  if(!token){access.open=true;secret.focus();notice.textContent='Introduce la clave de acceso de la lupa.';return;}
+  const id=++searchId;searching=true;action.disabled=true;
+  list.replaceChildren();resetSelection();notice.textContent='Buscando en el conector…';
+  try{
+    const response=await fetch('/.netlify/functions/visiotech-lupa',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+      body:JSON.stringify({q:query.value.trim()}),cache:'no-store',credentials:'same-origin'
+    });
+    const data=await response.json();
+    if(id!==searchId)return;
+    if(!response.ok){
+      if(response.status===401){access.open=true;secret.focus();}
+      notice.textContent=data.error||'No se pudo buscar en el conector.';return;
+    }
+    access.open=false;source.textContent='Conector Visiotech · tarifa del CSV consultado.';
+    render(Array.isArray(data.products)?data.products:[]);
+  }catch{if(id===searchId)notice.textContent='No se pudo buscar en el conector.';}
+  finally{if(id===searchId){searching=false;action.disabled=false;}}
+});
 detail.addEventListener('submit',e=>{
   e.preventDefault();if(!selected||save.disabled||!detail.reportValidity())return;
   const {name,brand,pvp,description,short_description,stock,precio_neto_compra}=selected;
