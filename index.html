@@ -12,6 +12,27 @@
   <link rel="stylesheet" href="botones.css?v=HXQ-54">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
   <link rel="stylesheet" href="visiotech_lupa.css?v=1">
+  <style>
+    @media (max-width: 680px) {
+      .budget-card .section-head.budget-head-v2:has(#catalogHealth:not([hidden])) {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) !important;
+        justify-items: start;
+      }
+      .budget-card .budget-head-v2:has(#catalogHealth:not([hidden])) .budget-head-title { display: contents !important; }
+      .budget-card .budget-head-v2 #catalogHealth {
+        order: 2;
+        max-width: 100% !important;
+        box-sizing: border-box;
+        white-space: normal !important;
+        margin: 0 !important;
+      }
+      .budget-card .budget-head-v2:has(#catalogHealth:not([hidden])) .budget-toolbar.header-toolbar {
+        justify-self: stretch;
+        justify-content: space-between !important;
+      }
+    }
+  </style>
 </head>
 <body>
   <header class="header">
