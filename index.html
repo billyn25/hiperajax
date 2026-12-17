@@ -11,7 +11,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="botones.css?v=HXQ-54">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
-  <link rel="stylesheet" href="visiotech_lupa.css?v=conector-3">
+  <link rel="stylesheet" href="visiotech_lupa.css?v=conector-4">
   <style>
     @media (max-width: 680px) {
       .budget-card .section-head.budget-head-v2:has(#catalogHealth:not([hidden])) {
@@ -313,9 +313,6 @@
     <p>Busca en el conector original y añade una línea al presupuesto abierto. No cambia el catálogo ni guarda el presupuesto.</p>
     <form id="hxlRemoteForm">
       <label>Referencia, marca o descripción <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: POEXT o extensor PoE" maxlength="100"></label>
-      <details id="hxlAccess" open><summary>Acceso privado al conector</summary>
-        <label>Clave de la lupa <input id="hxlKey" type="password" autocomplete="off" maxlength="256"></label>
-      </details>
       <button id="hxlSearch" type="submit" class="primary">Buscar en el conector</button>
     </form>
     <p id="hxlSource" aria-live="polite">Catálogo original de Visiotech.</p>
@@ -335,6 +332,6 @@
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=alimentacion-20261120"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
-  <script src="visiotech_lupa.js?v=conector-3"></script>
+  <script src="visiotech_lupa.js?v=conector-4"></script>
 </body>
 </html>

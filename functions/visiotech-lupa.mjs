@@ -1,4 +1,6 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { parse as csvRows } from 'csv-parse';
 import catalog from '../visiotech_lupa.js';
 
 const MAX_BYTES = 72 * 1024 * 1024;
@@ -19,7 +21,7 @@ function allowedUrl(value) {
 }
 async function fetchFeed(url,fetchCsv){
   const origin=url.origin;
-  const signal=AbortSignal.timeout(21000);
+  const signal=AbortSignal.timeout(49000);
   for(let hop=0;hop<=3;hop++){
     const response=await fetchCsv(url,{headers:{
       'User-Agent':'HiperAjax-CatalogUpdater/2.0',
@@ -35,22 +37,34 @@ async function fetchFeed(url,fetchCsv){
   }
   throw new Error();
 }
-async function boundedAnswer(response) {
-  if (!response.ok || Number(response.headers.get('content-length'))>MAX_BYTES || !response.body) throw new Error();
-  const reader=response.body.getReader(), chunks=[];
-  let size=0;
-  try {
-    for(;;){
-      const {done,value}=await reader.read();
-      if(done) break;
-      size+=value.byteLength;
-      if(size>MAX_BYTES){await reader.cancel();throw new Error();}
-      chunks.push(value);
+export async function leerIndice(response) {
+  if(!response.ok||Number(response.headers.get('content-length'))>MAX_BYTES||!response.body){
+    throw new Error('cabeceras');
+  }
+  async function* bounded(){
+    let bytes=0;
+    for await(const chunk of response.body){
+      bytes+=chunk.byteLength;
+      if(bytes>MAX_BYTES) throw new Error('tamaño');
+      yield chunk;
     }
-  }finally{reader.releaseLock();}
-  const buffer=Buffer.concat(chunks,size);
-  try{return new TextDecoder('utf-8',{fatal:true}).decode(buffer);}
-  catch{return new TextDecoder('windows-1252').decode(buffer);}
+  }
+  const input=Readable.from(bounded());
+  const parser=csvRows({delimiter:';',bom:true,skip_empty_lines:true,relax_quotes:true,max_record_size:2*1024*1024});
+  input.on('error',error=>parser.destroy(error));
+  input.pipe(parser);
+  let index;
+  try{
+    for await(const row of parser){
+      if(!index) index=catalog.indexCsv(row);
+      else index.add(row);
+    }
+    const rows=index?.finish()??[];
+    if(!rows.length) throw new Error('sin filas');
+    return rows.map(({needle,name,alias,brand,pvp,description,short_description,category,family,subcategory,conflict})=>({
+      needle,name,alias,brand,pvp,description:description.slice(0,800),short_description:short_description.slice(0,320),category,family,subcategory,conflict
+    }));
+  }finally{input.destroy();parser.destroy();}
 }
 export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,originalCsvUrl=''}={}) {
   let snapshot=null,pending=null;
@@ -60,10 +74,8 @@ export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,origi
     if(pending?.id===id) return pending.promise;
     const promise=(async()=>{
       const response=await fetchFeed(url,fetchCsv);
-      // Same strict field handling as the local Lupa; never use the filtered Ajax feed.
-      const rows=catalog.parse(await boundedAnswer(response));
-      if(!rows.length) throw new Error();
-      const indexedRows=rows.map(({precio_neto_compra,related_products,...p})=>p);
+      // Procesar el CSV completo en flujo, sin acumular todas sus celdas ni costes.
+      const indexedRows=await leerIndice(response);
       snapshot={id,checkedAt:now(),rows:indexedRows};
       return snapshot;
     })();
@@ -74,11 +86,7 @@ export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,origi
   return async function handler(event) {
     if(event.httpMethod!=='POST') return {...reply(405,{error:'Método no permitido.'}),headers:{...headers,Allow:'POST'}};
     const url=allowedUrl(env.VISIOTECH_CSV_URL || originalCsvUrl);
-    const secret=String(env.VISIOTECH_LUPA_ACCESS_KEY||'');
-    if(!url || secret.length<32) return reply(503,{error:'El acceso privado al conector todavía no está activado.'});
-    const auth=String(event.headers?.authorization||event.headers?.Authorization||'');
-    const token=auth.startsWith('Bearer ')?auth.slice(7):'';
-    if(token.length<32 || token.length>256 || !timingSafeEqual(digest(token),digest(secret))) return reply(401,{error:'Introduce la clave de acceso de la lupa.'});
+    if(!url) return reply(503,{error:'El conector de Visiotech no está disponible.'});
     if(event.isBase64Encoded || typeof event.body!=='string' || event.body.length>1024) return reply(400,{error:'Búsqueda no válida.'});
     let q;
     try{q=JSON.parse(event.body)?.q;}catch{return reply(400,{error:'Búsqueda no válida.'});}

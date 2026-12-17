@@ -34,7 +34,12 @@ function parse(source){
   source=String(source).replace(/^\uFEFF/,'').trim();
   const first=source.split(/\r?\n/,1)[0].replace(/"(?:""|[^"])*"/g,x=>x.slice(1,-1).replace(/[;,\t]/g,''));
   const delimiter=[';','\t',','].sort((a,b)=>first.split(b).length-first.split(a).length)[0];
-  const rows=cells(source,delimiter), headers=(rows.shift()||[]).map(key);
+  const rows=cells(source,delimiter), index=indexCsv(rows.shift()||[]);
+  for(const row of rows)index.add(row);
+  return index.finish();
+}
+function indexCsv(fieldsRow){
+  const headers=fieldsRow.map(key);
   const position=(...names)=>names.map(key).map(n=>headers.indexOf(n)).find(i=>i>=0)??-1;
   const nameAt=position('name','reference','referencia','codigo','sku');
   const finalAt=position('precio_venta_cliente_final');
@@ -53,10 +58,10 @@ function parse(source){
     path:position('category_path','categories','categorias','breadcrumb','breadcrumbs','category_tree','category_route','ruta','ruta_categoria')
   };
   const out=new Map(), costAt=headers.indexOf('precionetocompra');
-  for(const row of rows){
+  function add(row){
     if(row.length!==headers.length) throw new Error('Hay filas con columnas incompletas en el CSV. Descarga una copia nueva.');
     const name=String(row[nameAt]||'').trim();
-    if(!name||name.length>120) continue;
+    if(!name||name.length>120) return;
     const field=Object.fromEntries(Object.entries(fields).map(([k,i])=>[k,text(row[i])]));
     const path=field.path.split(/\s*(?:>|›|»|\/|\||::)\s*/).filter(Boolean);
     let {category,family,subcategory}=field;
@@ -74,7 +79,7 @@ function parse(source){
     if(!prior) out.set(ref,{p,fp});
     else if(prior.fp!==fp) prior.p.conflict=true;
   }
-  return [...out.values()].map(({p})=>({...p,needle:key([p.name,p.alias,p.brand,p.description,p.short_description,p.category,p.family].join(' '))}));
+  return {add,finish:()=>[...out.values()].map(({p})=>({...p,needle:key([p.name,p.alias,p.brand,p.description,p.short_description,p.category,p.family].join(' '))}))};
 }
 function find(products,query){
   const parts=String(query??'').trim().split(/\s+/).map(key).filter(Boolean), full=parts.join('');
@@ -84,12 +89,12 @@ function find(products,query){
   };
   return products.filter(p=>parts.every(part=>p.needle.includes(part))).sort((a,b)=>score(a)-score(b)||a.name.localeCompare(b.name,'es')).slice(0,25);
 }
-if(typeof module!=='undefined' && module.exports) module.exports={parse,find};
+if(typeof module!=='undefined' && module.exports) module.exports={parse,find,indexCsv};
 if(typeof document==='undefined') return;
 const $=id=>document.getElementById(id);
 const dialog=$('hxlDialog'), query=$('hxlQuery'), list=$('hxlResults');
 const source=$('hxlSource'), notice=$('hxlNotice'), detail=$('hxlDetail'), save=$('hxlSave');
-const remote=$('hxlRemoteForm'), access=$('hxlAccess'), secret=$('hxlKey'), action=$('hxlSearch');
+const remote=$('hxlRemoteForm'), action=$('hxlSearch');
 let selected=null, searchId=0, searching=false;
 const euro=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 function resetSelection(){ selected=null;detail.hidden=true; }
@@ -130,22 +135,19 @@ query.addEventListener('input',()=>{
 remote.addEventListener('submit',async e=>{
   e.preventDefault();
   if(searching || key(query.value).length<2){if(!searching)render();return;}
-  const token=secret.value.trim();
-  if(!token){access.open=true;secret.focus();notice.textContent='Introduce la clave de acceso de la lupa.';return;}
   const id=++searchId;searching=true;action.disabled=true;
-  list.replaceChildren();resetSelection();notice.textContent='Buscando en el conector…';
+  list.replaceChildren();resetSelection();notice.textContent='Buscando en Visiotech. La primera consulta puede tardar un poco…';
   try{
     const response=await fetch('/.netlify/functions/visiotech-lupa',{
-      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+      method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({q:query.value.trim()}),cache:'no-store',credentials:'same-origin'
     });
     const data=await response.json();
     if(id!==searchId)return;
     if(!response.ok){
-      if(response.status===401){access.open=true;secret.focus();}
       notice.textContent=data.error||'No se pudo buscar en el conector.';return;
     }
-    access.open=false;source.textContent='Conector Visiotech · tarifa del CSV consultado.';
+    source.textContent='Conector Visiotech · tarifa del CSV consultado.';
     render(Array.isArray(data.products)?data.products:[]);
   }catch{if(id===searchId)notice.textContent='No se pudo buscar en el conector.';}
   finally{if(id===searchId){searching=false;action.disabled=false;}}
