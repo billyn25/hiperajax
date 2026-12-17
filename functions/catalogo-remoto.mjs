@@ -5,6 +5,9 @@ import { methodNotAllowed } from "./http.mjs";
 const CSV_URL = process.env.VISIOTECH_CSV_URL ||
   "https://www.visiotechsecurity.com/?option=com_csvgeneration&task=generate.generateCSV&token=f0c2ca3f651701e268d6c841f0dd7e3c&username=VT8502AAK";
 
+// Solo para otras funciones servidor: la URL no forma parte de la respuesta pública.
+export function obtenerUrlCsvOriginal() { return CSV_URL; }
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
