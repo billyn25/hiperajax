@@ -14,10 +14,27 @@
 #hxlDialog{
   --hx-paper:#fff;--hx-wash:#f5f7f6;--hx-line:#dde5e1;--hx-ink:#192822;
   --hx-muted:#4f6259;--hx-accent:#225f4c;--hx-select:#eff7f3;
+  --hx-field:#fff;--hx-field-line:#bbcfc5;--hx-placeholder:#61746b;
+  --hx-button:#225f4c;--hx-button-text:#fff;--hx-focus:#37876c;--hx-selected-line:#94b8a8;--hx-warning:#754407;
+  --hx-neutral-bg:#edf0ef;--hx-neutral-fg:#43554c;
+  --hx-available-bg:#e5f4ec;--hx-available-fg:#215b44;
+  --hx-low-bg:#fbf0d7;--hx-low-fg:#714f0c;
+  --hx-empty-bg:#f8e9e9;--hx-empty-fg:#823d42;
   box-sizing:border-box;width:min(980px,calc(100% - 32px));max-width:none;
   max-height:calc(100dvh - 32px);overflow:hidden;margin:auto;padding:0;
   background:var(--hx-paper);color:var(--hx-ink);color-scheme:light;
   border:1px solid var(--hx-line);border-radius:18px;box-shadow:0 22px 70px #11251e40;
+}
+body:not(.light-mode) #hxlDialog{
+  color-scheme:dark;
+  --hx-paper:#192722;--hx-wash:#22332c;--hx-line:#4c6559;--hx-ink:#eff7f2;
+  --hx-muted:#b8cec1;--hx-accent:#a8ddc1;--hx-select:#2a4538;
+  --hx-field:#253932;--hx-field-line:#657f71;--hx-placeholder:#b4cbbd;
+  --hx-button:#9ed4b7;--hx-button-text:#142b20;--hx-focus:#a8ddc1;--hx-selected-line:#84bea0;--hx-warning:#f4c77c;
+  --hx-neutral-bg:#2e4138;--hx-neutral-fg:#c4d7cd;
+  --hx-available-bg:#254638;--hx-available-fg:#abe2c5;
+  --hx-low-bg:#493b28;--hx-low-fg:#ffdf9a;
+  --hx-empty-bg:#4a3035;--hx-empty-fg:#ffd0d1;
 }
 #hxlDialog::backdrop{background:#15292170}
 #hxlDialog .hxl-shell{
@@ -44,22 +61,23 @@
 #hxlRemoteForm label{grid-column:1/-1}
 #hxlDialog input{
   box-sizing:border-box;min-width:0;height:44px;min-height:44px;border-radius:9px;
-  border:1px solid #bbcfc5!important;color:var(--hx-ink)!important;background:var(--hx-paper)!important;
+  border:1px solid var(--hx-field-line)!important;color:var(--hx-ink)!important;background:var(--hx-field)!important;
   background-image:none!important;box-shadow:none!important;font-size:16px!important;
 }
-#hxlDialog input::placeholder{color:#61746b!important;opacity:1}
+#hxlDialog input::placeholder{color:var(--hx-placeholder)!important;opacity:1}
 #hxlDialog #hxlQuery{width:100%;margin:0;padding:0 11px}
 #hxlDialog #hxlSearch,#hxlDialog #hxlSave{
-  min-height:44px;padding:8px 17px!important;color:white!important;background:var(--hx-accent)!important;
-  border:1px solid var(--hx-accent)!important;box-shadow:none!important;line-height:1.25;
+  min-height:44px;padding:8px 17px!important;color:var(--hx-button-text)!important;background:var(--hx-button)!important;
+  border:1px solid var(--hx-button)!important;box-shadow:none!important;line-height:1.25;
 }
 #hxlDialog #hxlSave:disabled,#hxlDialog #hxlSearch:disabled{opacity:.55;cursor:not-allowed}
-#hxlDialog :is(button,input):focus-visible{outline:2px solid #37876c!important;outline-offset:2px}
+#hxlDialog :is(button,input):focus-visible{outline:2px solid var(--hx-focus)!important;outline-offset:2px}
 #hxlDialog .hxl-workspace{
   display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,1fr);min-height:0;
 }
 #hxlDialog .hxl-list-panel{display:grid;grid-template-rows:auto minmax(0,1fr);padding:0 15px 12px 24px;min-height:0;min-width:0}
-#hxlNotice{min-height:20px;margin:12px 0 8px;color:var(--hx-muted);font-size:13px;font-weight:500;line-height:1.45}
+#hxlNotice{min-height:0;margin:0;color:var(--hx-muted);font-size:13px;font-weight:500;line-height:1.45}
+#hxlNotice:not(:empty){min-height:20px;margin:12px 0 8px}
 #hxlResults{min-height:0;display:block;overflow:auto;overscroll-behavior:contain;padding:2px 6px 5px 2px;scrollbar-gutter:stable}
 #hxlDialog #hxlResults .hxl-result{
   display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;width:100%;text-align:left;
@@ -69,7 +87,7 @@
   box-shadow:none!important;line-height:1.3;letter-spacing:normal;text-transform:none;font-weight:400!important;
 }
 #hxlDialog #hxlResults .hxl-result:hover,#hxlDialog #hxlResults .hxl-result[aria-pressed=true]{
-  background:var(--hx-select)!important;border-color:#94b8a8!important;
+  background:var(--hx-select)!important;border-color:var(--hx-selected-line)!important;
 }
 #hxlDialog .hxl-result-main{min-width:0}
 #hxlDialog .hxl-result-main strong{display:block;font-size:14px;line-height:1.3;font-weight:750;overflow-wrap:anywhere}
@@ -79,11 +97,11 @@
 #hxlDialog .hxl-availability{
   display:inline-flex;align-items:center;gap:4px;max-width:100%;
   padding:3px 6px;border-radius:6px;font-size:11px;font-weight:650;line-height:1.25;
-  white-space:nowrap;background:#edf0ef;color:#43554c;
+  white-space:nowrap;background:var(--hx-neutral-bg);color:var(--hx-neutral-fg);
 }
-#hxlDialog .hxl-availability[data-stock=available]{background:#e5f4ec;color:#215b44}
-#hxlDialog .hxl-availability[data-stock=low]{background:#fbf0d7;color:#714f0c}
-#hxlDialog .hxl-availability[data-stock=unavailable]{background:#f8e9e9;color:#823d42}
+#hxlDialog .hxl-availability[data-stock=available]{background:var(--hx-available-bg);color:var(--hx-available-fg)}
+#hxlDialog .hxl-availability[data-stock=low]{background:var(--hx-low-bg);color:var(--hx-low-fg)}
+#hxlDialog .hxl-availability[data-stock=unavailable]{background:var(--hx-empty-bg);color:var(--hx-empty-fg)}
 #hxlDialog .hxl-inspect{display:grid;min-height:0;min-width:0;background:var(--hx-wash);border-left:1px solid var(--hx-line)}
 #hxlDialog #hxlEmptyDetail{align-self:center;max-width:26ch;margin:auto;text-align:center;padding:24px;color:var(--hx-muted);font-size:14px;line-height:1.5}
 #hxlDialog #hxlDetail{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;margin:0;overflow:hidden}
@@ -94,7 +112,7 @@
 #hxlDialog #hxlDescription{font-size:14px;line-height:1.5;color:var(--hx-ink);margin:0 0 9px;overflow-wrap:anywhere}
 #hxlDialog :is(#hxlFamily,#hxlExisting,#hxlWarning){font-size:12px;line-height:1.45;color:var(--hx-muted);margin:0 0 7px;overflow-wrap:anywhere}
 #hxlDialog :is(#hxlFamily,#hxlExisting,#hxlWarning):empty{display:none}
-#hxlDialog #hxlWarning{border-left:3px solid #b87021;padding-left:8px;color:#754407}
+#hxlDialog #hxlWarning{border-left:3px solid #b87021;padding-left:8px;color:var(--hx-warning)}
 #hxlDialog .hxl-actions{display:flex;align-items:end;justify-content:space-between;gap:9px;padding:10px 13px 13px;border-top:1px solid var(--hx-line);background:var(--hx-paper)}
 #hxlDialog .hxl-actions label{display:grid;gap:4px}
 #hxlDialog #hxlQty{width:63px;margin:0;padding:0 6px;text-align:center}

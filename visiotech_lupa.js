@@ -141,8 +141,7 @@ $('hxlBackResults').addEventListener('click',()=>{
 });
 function render(remoteResults=null){
   resetSelection();notice.textContent='';list.replaceChildren();
-  if(key(query.value).length<2){notice.textContent=query.value.trim()?'Escribe al menos dos caracteres.':'Escribe una referencia, marca o descripción para empezar.';return;}
-  if(remoteResults===null){notice.textContent='Pulsa Buscar para ver los productos.';return;}
+  if(remoteResults===null)return;
   const matches=remoteResults;
   notice.textContent=matches.length?(matches.length===25?'Hasta 25 coincidencias. Puedes afinar la búsqueda.':matches.length+(matches.length===1?' producto encontrado.':' productos encontrados.')):'No hay coincidencias en este CSV.';
   for(const p of matches){
@@ -172,7 +171,12 @@ query.addEventListener('input',()=>{
 });
 remote.addEventListener('submit',async e=>{
   e.preventDefault();
-  if(searching || key(query.value).length<2){if(!searching)render();return;}
+  if(searching)return;
+  if(key(query.value).length<2){
+    notice.textContent='Escribe al menos dos caracteres.';
+    query.focus({preventScroll:true});
+    return;
+  }
   const id=++searchId;searching=true;action.disabled=true;
   list.replaceChildren();resetSelection();notice.textContent='Buscando en Visiotech. La primera consulta puede tardar un poco…';
   try{
