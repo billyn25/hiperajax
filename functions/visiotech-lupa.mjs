@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import catalog from '../visiotech_lupa.js';
 
-const MAX_BYTES = 40 * 1024 * 1024;
+const MAX_BYTES = 72 * 1024 * 1024;
 const TTL = 48 * 60 * 60 * 1000;
 const headers = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -16,6 +16,24 @@ function allowedUrl(value) {
     return url.protocol==='https:' && !url.username && !url.password && !url.port &&
       (url.hostname==='visiotechsecurity.com' || url.hostname.endsWith('.visiotechsecurity.com')) ? url : null;
   } catch { return null; }
+}
+async function fetchFeed(url,fetchCsv){
+  const origin=url.origin;
+  const signal=AbortSignal.timeout(21000);
+  for(let hop=0;hop<=3;hop++){
+    const response=await fetchCsv(url,{headers:{
+      'User-Agent':'HiperAjax-CatalogUpdater/2.0',
+      Accept:'text/csv,text/plain,*/*'
+    },redirect:'manual',cache:'no-store',signal});
+    if(![301,302,303,307,308].includes(response.status)) return response;
+    const location=response.headers.get('location');
+    if(response.body) await response.body.cancel();
+    if(!location) throw new Error();
+    const next=allowedUrl(new URL(location,url).href);
+    if(!next || next.origin!==origin) throw new Error();
+    url=next;
+  }
+  throw new Error();
 }
 async function boundedAnswer(response) {
   if (!response.ok || Number(response.headers.get('content-length'))>MAX_BYTES || !response.body) throw new Error();
@@ -41,7 +59,7 @@ export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,origi
     if(snapshot?.id===id && now()-snapshot.checkedAt<TTL) return snapshot;
     if(pending?.id===id) return pending.promise;
     const promise=(async()=>{
-      const response=await fetchCsv(url,{headers:{Accept:'text/csv,text/plain,*/*'},redirect:'error',signal:AbortSignal.timeout(18000)});
+      const response=await fetchFeed(url,fetchCsv);
       // Same strict field handling as the local Lupa; never use the filtered Ajax feed.
       const rows=catalog.parse(await boundedAnswer(response));
       if(!rows.length) throw new Error();

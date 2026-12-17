@@ -11,7 +11,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="botones.css?v=HXQ-54">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
-  <link rel="stylesheet" href="visiotech_lupa.css?v=conector-2">
+  <link rel="stylesheet" href="visiotech_lupa.css?v=conector-3">
   <style>
     @media (max-width: 680px) {
       .budget-card .section-head.budget-head-v2:has(#catalogHealth:not([hidden])) {
@@ -111,12 +111,12 @@
             <span>Rápido</span>
           </span>
         </div>
-<button type="button" id="hxlOpen" class="secondary hxl-entry" aria-haspopup="dialog"><span class="ui-btn-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></span><span>Lupa Visiotech</span></button>
 <div class="normal-select custom-select-box quick-explorer">
           <button type="button" id="btnFamilias" class="family-btn explorer-entry-btn"><span class="ui-btn-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8z"/></svg></span><span>Explorer</span></button>
           <button type="button" id="btnCatalogo" class="catalog-btn" hidden aria-hidden="true" tabindex="-1"><span>Catálogo</span></button>
           <select id="producto" class="native-hidden"><option value="">Cargando catálogo...</option></select>
         </div>
+<button type="button" id="hxlOpen" class="secondary hxl-entry" aria-haspopup="dialog"><span class="ui-btn-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></span><span>Visiotech</span></button>
         </div>      </div>
 
       <div class="preview-line">
@@ -309,7 +309,7 @@
   </div>
 
   <dialog id="hxlDialog" aria-labelledby="hxlTitle">
-    <header class="hxl-head"><h2 id="hxlTitle">Lupa Visiotech</h2><button id="hxlClose" type="button" class="secondary" aria-label="Cerrar">×</button></header>
+    <header class="hxl-head"><h2 id="hxlTitle">Buscar en Visiotech</h2><button id="hxlClose" type="button" class="secondary" aria-label="Cerrar">×</button></header>
     <p>Busca en el conector original y añade una línea al presupuesto abierto. No cambia el catálogo ni guarda el presupuesto.</p>
     <form id="hxlRemoteForm">
       <label>Referencia, marca o descripción <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: POEXT o extensor PoE" maxlength="100"></label>
@@ -335,6 +335,6 @@
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=alimentacion-20261120"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
-  <script src="visiotech_lupa.js?v=conector-2"></script>
+  <script src="visiotech_lupa.js?v=conector-3"></script>
 </body>
 </html>

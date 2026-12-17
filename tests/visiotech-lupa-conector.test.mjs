@@ -55,3 +55,17 @@ test('reutiliza el origen existente sin pasar por el catálogo filtrado',async()
   assert.equal(result.statusCode,200);
   assert.equal(JSON.parse(result.body).products[0].name,'DVM-4GE-DIN');
 });
+
+
+test('sigue la redirección oficial sin enviar credenciales a otro dominio',async()=>{
+  for(const [target,expected,callsExpected] of [['/catalogo.csv',200,2],['https://external.example/feed',502,1]]){
+    let calls=0;
+    const h=createHandler({env,fetchCsv:async (actual,options)=>{
+      assert.equal(options.redirect,'manual');
+      assert.equal(actual.origin,'https://www.visiotechsecurity.com');
+      return ++calls===1 ? new Response(null,{status:301,headers:{location:target}}) : new Response(csv);
+    }});
+    assert.equal((await h(event('din'))).statusCode,expected);
+    assert.equal(calls,callsExpected);
+  }
+});
