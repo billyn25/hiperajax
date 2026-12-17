@@ -15,7 +15,10 @@ const fmt=n=>format.format(n);
 const unitTotal=rows=>rows.reduce((s,p)=>s+Math.round(p.pvp*100)*p.qty,0)/100;
 function label(p,kind){
  const sku=p.ref;
- if(kind==='disco')return p.description.split(/\s+-\s+/)[0]+' · '+facetas.storageText(facetas.diskItem(p).capacity);
+ if(kind==='disco'){
+  const d=facetas.diskItem(p);
+  return [p.brand,facetas.storageText(d.capacity),/\bsata\b/i.test(p.description)?'SATA':'',d.type?.toUpperCase()].filter(Boolean).join(' · ');
+ }
  if(kind==='camara'){
   const d=normalize(p.description);
   const lens=d.match(/(?:lente|optica)\s*(?:fija\s*)?(\d+(?:[.,]\d+)?(?:\s*[~–-]\s*\d+(?:[.,]\d+)?)?)\s*mm/)?.[1];
@@ -155,7 +158,7 @@ if(!dialog||!open||!form)return;
 let state=[],source=[];
 const el=(tag,text,className)=>{const a=document.createElement(tag);if(text!==undefined)a.textContent=text;if(className)a.className=className;return a;};
 const stock=p=>({available:'Disponible',low:'Stock bajo',unknown:'Stock por confirmar',unavailable:'Agotada'})[p.stock]||'';
-function reset(){state=[];source=[];out.replaceChildren();notice.textContent='';footer.hidden=true;add.disabled=true;}
+function reset(){state=[];source=[];out.replaceChildren();notice.textContent='';footer.hidden=true;add.disabled=true;out.scrollTop=0;}
 open.onclick=()=>{reset();input.value='';dialog.showModal();$('Title').focus({preventScroll:true});};
 $('Close').onclick=()=>dialog.close();
 dialog.addEventListener('close',()=>{reset();input.value='';open.focus({preventScroll:true});});
@@ -169,14 +172,15 @@ function refresh(){
  const all=quantities(),ready=all.length>0&&all.every(Boolean);
  const cameras=state.filter(s=>s.part.kind==='camara').reduce((n,s)=>n+(units(s)||0),0);
  const nvrs=state.filter(s=>s.part.kind==='grabador');
- const capacity=nvrs.reduce((n,s)=>n+s.part.channels*(units(s)||0),0);
+ const capacity=nvrs.reduce((n,s)=>n+s.part.channels*(s.qty?(units(s)||0):s.part.qty),0);
  const conflict=Boolean(cameras&&nvrs.length&&capacity&&cameras>capacity);
  add.disabled=!ready||conflict;
- total.textContent=conflict?'Faltan canales':ready?fmt(unitTotal(all))+' PVP':'';
+ total.textContent=conflict?cameras+' cámaras · '+capacity+' canales':ready?fmt(unitTotal(all))+' PVP':'';
 }
 function draw(s){
  const p=s.part,card=s.card;card.replaceChildren();
  s.select=s.qty=null;
+ card.className=p.choices.length?'hxad-card hxad-card-ready':'hxad-card hxad-card-pending';
  card.append(el('h3',p.title));
  if(p.approximate)card.append(el('p','Referencia parecida. Confirma cuál querías.'));
  if(!p.choices.length){
@@ -199,11 +203,11 @@ function draw(s){
  const best=p.choices.findIndex(v=>v.stock==='available'||v.stock==='low');
  if(!p.approximate&&best!==-1&&(p.recommend||p.choices.length===1))s.select.value=String(best);
  l.append(s.select);fields.append(l);card.append(fields);
- const hint=el('p',undefined,'hxad-note');
+ const hint=el('p',undefined,'hxad-note hxad-product-note');
  const detail=el('details',undefined,'hxad-detail'), full=el('p');
  detail.append(el('summary','Descripción del catálogo'),full);
  detail.hidden=true;card.append(hint,detail);
- const updateHint=()=>{const v=chosen(s);hint.textContent=v?[v.match||v.label,stock(v),fmt(v.pvp)+'/ud.'].filter(Boolean).join(' · '):p.choices.every(x=>x.stock==='unavailable')?'Caja compatible sin stock. Elige otra cámara o color.':'';full.textContent=v?.description||'';detail.hidden=!full.textContent;detail.open=false;};
+ const updateHint=()=>{const v=chosen(s);hint.textContent=v?[String(v.match||v.label||'').slice(0,100),stock(v)].filter(Boolean).join(' · '):p.choices.every(x=>x.stock==='unavailable')?'Caja compatible sin stock. Elige otra cámara o color.':'';full.textContent=v?.description||'';detail.hidden=!full.textContent;detail.open=false;};
  s.select.onchange=()=>{
   updateHint();
   for(const child of state.filter(x=>x.parent===s))updateBoxes(child);
@@ -230,7 +234,7 @@ form.addEventListener('submit',e=>{
  const reading=interpret(input.value,source);
  const parts=parse(reading.text,source,false);
  if(!parts.length){notice.textContent='Describe el material que necesitas.';return;}
- if(reading.changes.length)notice.textContent='Entendí: '+reading.changes.map(x=>x.to).join(', ');
+ 
  let previousCamera;
  for(const part of parts){
   const s={part,card:el('section',undefined,'hxad-card'),parent:part.kind==='caja-asociada'?previousCamera:null};
@@ -242,7 +246,7 @@ form.addEventListener('submit',e=>{
   if(s.parent)updateBoxes(s);else draw(s);
   out.append(s.card);
  }
- footer.hidden=false;refresh();
+ footer.hidden=false;out.scrollTop=0;refresh();
 });
 add.onclick=()=>{
  const items=quantities();

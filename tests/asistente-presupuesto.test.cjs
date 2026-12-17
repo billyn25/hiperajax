@@ -46,3 +46,11 @@ test('Filtered bridge validates every line before adding and preserves existing 
  assert.equal(lineas[0],empty);
  assert.deepEqual(lineas.slice(1).map(x=>[x.name,x.qty,x.dto]),[[white.ref,5,20],[wj.ref,5,20]]);
 });
+test('The 1 TB disk summary never copies the long supplier description',()=>{
+ const disk=p('HD1TB','Disco duro de 1 TB en formato 3.5" con interfaz SATA. '+ 'Texto largo del proveedor. '.repeat(60),'available',{brand:'Seagate'});
+ const result=parse('quiero 1 grabador de 4 canales con 1 disco duro de 1 tera y 6 camaras bullet de 5 megapixel',[...cat,disk]);
+ assert.equal(result.length,3);
+ assert.match(result[0].pending,/supera/);
+ assert.equal(result[1].choices[0].label,'Seagate · 1 TB · SATA · HDD');
+ assert.equal(result[2].qty,6);
+});

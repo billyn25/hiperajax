@@ -31,3 +31,34 @@ body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:
 #hxaDraftDialog .hxad-detail{font-size:13px;margin-top:5px}
 #hxaDraftDialog .hxad-detail summary{cursor:pointer}
 #hxaDraftDialog .hxad-detail p{margin-top:5px;line-height:1.45}
+
+/* Keep the global app's white input colour out of this dialog. */
+#hxaDraftDialog{width:min(900px,calc(100% - 32px));padding:20px;box-shadow:0 20px 70px #162c263a}
+#hxaDraftDialog :is(input,textarea,select,option){color:var(--ad-ref)!important;-webkit-text-fill-color:var(--ad-ref)!important}
+#hxaDraftDialog select{appearance:auto;-webkit-appearance:menulist;padding-inline:10px;font-weight:700}
+#hxaDraftDialog option:disabled{opacity:.65}
+#hxaDraftDialog .hxad-fields input{width:64px;text-align:center}
+#hxaDraftClose{background:var(--ad-soft)!important;color:var(--ad-fg)!important;box-shadow:none!important;font-size:20px!important}
+#hxaDraftForm button{min-width:92px}
+#hxaDraftResults{max-height:min(56dvh,460px);overflow-anchor:none;scrollbar-gutter:stable;padding-right:3px}
+#hxaDraftDialog .hxad-card{padding:9px 12px}
+#hxaDraftDialog .hxad-card-pending h3{margin-bottom:4px}
+#hxaDraftDialog .hxad-card-pending button{margin-top:7px;min-height:36px;padding:4px 10px}
+#hxaDraftDialog .hxad-detail:not([open]) p{display:none!important}
+#hxaDraftDialog .hxad-detail[hidden]{display:none!important}
+#hxaDraftDialog .hxad-detail[open] p{max-height:8em;overflow:auto;overscroll-behavior:contain}
+#hxaDraftDialog .hxad-product-note:empty{display:none}
+#hxaDraftFooter{border-top:1px solid var(--ad-line);padding-top:10px}
+@media(min-width:700px){
+ #hxaDraftDialog .hxad-card-ready{display:grid;grid-template-columns:minmax(155px,1fr) minmax(0,2.4fr);gap:0 12px;align-items:center}
+ #hxaDraftDialog .hxad-fields{margin:0}
+ #hxaDraftDialog .hxad-detail{grid-column:2}
+}
+@media(max-width:699px){
+ #hxaDraftDialog{width:calc(100% - 20px);padding:12px}
+ #hxaDraftForm button{min-width:64px}
+ #hxaDraftResults{max-height:48dvh}
+}
+@media(forced-colors:active){
+ #hxaDraftDialog :is(input,textarea,select,option){color:FieldText!important;-webkit-text-fill-color:FieldText!important}
+}
