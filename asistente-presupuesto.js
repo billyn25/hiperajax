@@ -25,6 +25,8 @@ function label(p,kind){
   const mp=d.match(/\b(\d+)\s*(?:mpx?|megapix)/)?.[1];
   return [mp?mp+' MP':'',lens?lens+' mm':'',/luz blanca/.test(d)?'Luz blanca':'',/varifocal/.test(d)?'Varifocal':'',/-B$/i.test(sku)?'Negra':/-W$/i.test(sku)?'Blanca':''].filter(Boolean).join(' · ');
  }
+ const known=detectorName[kind]?.(sku);
+ if(known)return [known,/-B$/i.test(sku)?'Negro':/-W$/i.test(sku)?'Blanco':''].filter(Boolean).join(' · ');
  const colour=/-B$/i.test(sku)?' · negro':/-W$/i.test(sku)?' · blanco':'';
  if(kind==='central'&&/^AJ-HUB2-/i.test(sku))return 'Hub 2'+(/-4G-/i.test(sku)?' · 4G':/-DC6V-/i.test(sku)?' · 6 V DC':' · GPRS')+colour;
  if(kind==='movimiento')return (/OUTDOOR/i.test(sku)?'OutdoorProtect · exterior':/PLUS/i.test(sku)?'MotionProtect Plus · interior':'MotionProtect · interior')+colour;
@@ -35,6 +37,28 @@ function label(p,kind){
 const facetas=globalThis.ajaxFacetas;
 const available=p=>p&&p.ref&&Number.isFinite(p.pvp)&&p.pvp>0&&p.stock!=='unavailable';
 const isProduct=p=>available(p)&&!(facetas?.item(p).accessory??/(?:-DUMMY\b|DEMOCASE|^AJ-BRACKET|^AJ-HOOD|\bLENS\b)/i.test(p.ref));
+const detectorProfiles=[
+ {id:'apertura',title:'Detector de apertura',short:'Puerta o ventana',query:'detector de apertura',
+  intent:/\b(?:door\s*protect(?:\s*plus)?|contacto(?:s)?\s+magnetico(?:s)?|(?:detector(?:es)?|sensor(?:es)?)\s+(?:de|para)\s+(?:(?:apertura\s+)?(?:de\s+)?(?:las?\s+)?(?:puertas?|ventanas?)|apertura))\b/,
+  actual:/^(?:contacto magnetico|detector(?: de)? apertura|sensor(?: de)? apertura)\b/,proof:/\b(?:puerta|ventana)s?\b/},
+ {id:'inundacion',title:'Detector de inundación',short:'Fuga de agua',query:'detector de inundación',
+  intent:/\b(?:leaks\s*protect|inundacion(?:es)?|fugas?\s+de\s+agua)\b/,
+  actual:/^(?:detector|sensor)(?: de)? (?:inundacion|fuga de agua|agua)\b/},
+ {id:'cortina',title:'Detector de cortina',short:'Cortina',query:'detector de cortina',
+  intent:/\b(?:curtain\w*|detector(?:es)?(?: de| tipo)? cortina)\b/,
+  actual:/^(?:detector|fotodetector|sensor)\b/,proof:/\b(?:cortina|curtain\w*)\b/},
+ {id:'cristal',title:'Detector de rotura de cristal',short:'Rotura de cristal',query:'detector de rotura de cristal',
+  intent:/\b(?:glass\s*protect|rotura\s+(?:de\s+)?(?:cristal|vidrio))\b/,
+  actual:/^(?:detector|sensor)\b/,proof:/\brotura\s+(?:de\s+)?(?:cristal|vidrio)\b/}
+];
+const genericDetector=/^(?:detector(?:es)?|sensor(?:es)?)(?:\s+(?:ajax|interior|exterior|de|negros?|blancos?|inalambricos?|cableados?))*$/;
+const detectorChoice=[...detectorProfiles.map(({short,query})=>({short,query})),{short:'Movimiento',query:'detector de movimiento'},{short:'Con foto',query:'detector con foto'},{short:'Humo',query:'detector de humo'}];
+const detectorName={
+ apertura:r=>/DOORPROTECTPLUS/i.test(r)?'DoorProtect Plus':/DOORPROTECT/i.test(r)?'DoorProtect':'',
+ inundacion:r=>/LEAKSPROTECT/i.test(r)?'LeaksProtect':'',
+ cortina:r=>/DUALCURTAIN/i.test(r)?'DualCurtain Outdoor':/CURTAINPROTECT/i.test(r)?'CurtainProtect':'',
+ cristal:r=>/GLASSPROTECT/i.test(r)?'GlassProtect':''
+};
 function pick(text,source=data,replaceBrand=false){
  const q=normalize(text).replace(/^(?:(?:hola|quiero|necesito|ponme|pon|mete|dame|presupuestame|presupuesto de)\s+)+/,'').replace(/\s+(?:etc\.?|y demas)$/,'').trim();
  const m=qtyRx.exec(q),qty=m?(words[m[1]]??Number(m[1])):1;
@@ -48,9 +72,10 @@ function pick(text,source=data,replaceBrand=false){
  const required=/\b(4g|2g|phod|co|fibra|hdr)\b/.exec(term)?.[1];
  const demand=facetas?.request(term);
  const storage=facetas?.storage(term);
+ const profile=detectorProfiles.find(p=>p.intent.test(term));
  const colour=/\b(negro|negra|blanco|blanca)s?\b/.exec(term)?.[1];
  const sku=source.find(p=>compact(p.ref)===key);
- let kind='general',title=term,candidates=[],pending='',approximate=false;
+ let kind='general',title=term,candidates=[],pending='',approximate=false,domoAlternatives=false;
  const desc=p=>normalize(p.description+' '+p.family);
  const isCentral=p=>/\bcentrales\b/.test(normalize(p.family))&&/^central\s+(?:receptora|de alarma)/.test(normalize(p.description));
  if(sku){title=sku.ref;candidates=available(sku)?[sku]:[];if(!candidates.length)pending='Sin disponibilidad en esta prueba.';kind='referencia';}
@@ -94,15 +119,41 @@ function pick(text,source=data,replaceBrand=false){
   const exterior=/\b(?:exterior|outdoor)\b/.test(term), interior=/\binterior\b/.test(term), plus=/\bplus\b/.test(term);
   candidates=source.filter(p=>isProduct(p)&&/^AJ-(?:MOTIONPROTECT(?:PLUS)?|OUTDOORPROTECT)-[BW]$/i.test(p.ref)&&(!exterior||/^AJ-OUTDOORPROTECT/.test(p.ref))&&(!interior||!/^AJ-OUTDOORPROTECT/.test(p.ref))&&(!plus||/PLUS-/.test(p.ref)));
  }
+ else if(profile){
+  kind=profile.id;title=profile.title;
+  const plus=/\bplus\b|\bdoorprotectplus\b|\b(?:impacto|inclinacion)\b/.test(term);
+  const external=/\b(?:exterior|outdoor)\b/.test(term),inside=/\binterior\b/.test(term);
+  const wireless=/\b(?:inalambric\w*|jeweller)\b/.test(term),wired=!wireless&&/\b(?:cablead\w*|fibra)\b/.test(term);
+  candidates=source.filter(p=>{
+   if(!isProduct(p))return false;
+   const d=normalize(p.description),body=normalize(d+' '+p.ref+' '+p.family);
+   if(!profile.actual.test(d)||(profile.proof&&!profile.proof.test(body)))return false;
+   if(plus&&profile.id==='apertura'&&!/\b(?:impacto|inclinacion)\b|doorprotectplus/.test(body))return false;
+   if(external&&!/\b(?:exterior|outdoor)\b/.test(body)||inside&&/\b(?:exterior|outdoor)\b/.test(body)&&!/\binterior\b/.test(d))return false;
+   if(wireless&&!/\b(?:inalambric\w*|jeweller)\b/.test(body)||wired&&!/\b(?:fibra|cableado)\b/.test(d.split(/\s+-\s+/).slice(0,3).join(' ')))return false;
+   return true;
+  });
+ }
+ else if(genericDetector.test(term)){
+  kind='detector-ambiguo';title='Detector';pending='¿Qué quieres detectar?';
+ }
  else if(/\bhumo\b|\bfire\s*protect/.test(term)){
   kind='humo';title='Detector de humo';
   candidates=source.filter(p=>isProduct(p)&&/^AJ-FIREPROTECT/.test(p.ref)&&/detector de humo/.test(normalize(p.description))&&(!required||required!=='co'||/\bco\b/.test(normalize(p.description))));
  }
  else if(/\b(?:domos?|domecam|turret|turretcam|bullets?|bulletcam)\b/.test(term)){
-  kind='camara';const group=/\b(?:domos?|domecam)\b/.test(term)?'DOMECAM':/turret/.test(term)?'TURRETCAM':'BULLETCAM';
-  title='Cámara '+(group==='DOMECAM'?'domo':group==='TURRETCAM'?'turret':'bullet');
+  kind='camara';
+  const group=/\b(?:turrets?|turretcam)\b/.test(term)&&!/\bsin\s+turrets?\b/.test(term)?'TURRETCAM':/\b(?:domos?|domecam)\b/.test(term)?'DOMECAM':'BULLETCAM';
+  domoAlternatives=group==='DOMECAM'&&/\bdomos?\b/.test(term)&&!/\b(?:domecam|cupula)\b|\bsin\s+turrets?\b/.test(term);
+  title='Cámara '+(group==='DOMECAM'?(domoAlternatives?'domo o turret':'domo'):group==='TURRETCAM'?'turret':'bullet');
   const mp=/\b(\d{1,2})\s*(?:mpx?|megap[ií]xeles?|megapixels?|megas?)\b/.exec(term)?.[1];
-  candidates=source.filter(p=>isProduct(p)&&p.ref.startsWith('AJ-'+group+'-')&&(!mp||new RegExp('^AJ-'+group+'-(?:MINI-)?'+mp+'(?:-|$)').test(p.ref)));
+  candidates=source.filter(p=>{
+   if(!isProduct(p))return false;
+   const type=/^AJ-(DOMECAM|TURRETCAM|BULLETCAM)-/i.exec(p.ref)?.[1]?.toUpperCase();
+   if(type!==group&&!(domoAlternatives&&type==='TURRETCAM'))return false;
+   return !mp||new RegExp('^AJ-'+type+'-(?:MINI-)?'+mp+'(?:-|$)','i').test(p.ref);
+  });
+
  }else{
   const ignore=new Set(['de','del','la','el','los','las','para','con','un','una','ajax','equipo','material','por','favor']);
   const terms=normalize(term).split(/[^a-z0-9]+/).filter(t=>t.length>=2&&!ignore.has(t)).map(t=>t.length>4?t.replace(/s$/,''):t);
@@ -118,8 +169,11 @@ function pick(text,source=data,replaceBrand=false){
  if(colour)candidates=candidates.filter(p=>new RegExp(/negr/.test(colour)?'-b$':'-w$','i').test(p.ref)||normalize(p.description).includes(colour));
  if(required&&kind!=='humo'&&!(kind==='foto'&&required==='phod'))candidates=candidates.filter(p=>required==='2g'?!/-4g-/i.test(p.ref)&&/gprs/i.test(p.description):normalize(p.ref+' '+p.description).includes(required));
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
- const all=candidates.sort((a,b)=>(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
- return {title,qty,kind,term,channels,brand,approximate,choices:all.slice(0,12).map(p=>({...p,label:label(p,kind)})),recommend:kind==='referencia'||kind==='camara'||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
+ const typedExtra=p=>kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
+ const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
+ const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
+ const choices=domoAlternatives?[...all.filter(p=>typeRank(p)===0).slice(0,8),...all.filter(p=>typeRank(p)===1).slice(0,4)]:all.slice(0,12);
+ return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:Boolean(profile)||kind==='referencia'||kind==='camara'||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
 }
 function interpret(text,source=data){
  const matcher=globalThis.ajaxCoincidencias?.build(source);
@@ -200,6 +254,14 @@ function draw(s){
  if(p.approximate)card.append(el('p','Referencia parecida. Confirma cuál querías.'));
  if(!p.choices.length){
   card.append(el('p',p.pending,'hxad-note'));
+  if(p.options?.length){
+   const filters=el('div',undefined,'hxad-facets');
+   for(const option of p.options){
+    const button=el('button',option.short);button.type='button';
+    button.onclick=()=>{const v=pick(option.query+' '+p.term.replace(/^(?:detectores?|sensores?)\b/,''),source);s.part={...v,qty:p.qty};draw(s);refresh();};filters.append(button);
+   }
+   card.append(filters);
+  }
   if(p.kind==='grabador'&&p.channels===4){
    const b=el('button','Ver opciones de 8 canales');b.type='button';
    b.onclick=()=>{const v=pick(p.term.replace(/\b(?:4|cuatro)\s+canales?\b/,'8 canales'),source);s.part={...v,qty:p.qty};draw(s);refresh();};card.append(b);
@@ -214,7 +276,7 @@ function draw(s){
  const l=el('label');l.append(caption);s.caption=p.kind==='caja-asociada'?caption:null;
  s.select=el('select');s.select.append(el('option','Elige la referencia'));s.select.firstChild.value='';
  for(const [i,v] of p.choices.entries()){
-  const option=el('option',v.ref+' · '+fmt(v.pvp)+(v.stock==='unavailable'?' · Agotada':''));option.value=String(i);option.disabled=v.stock==='unavailable';s.select.append(option);
+  const option=el('option',v.ref+' · '+fmt(v.pvp)+(v.form?' · '+v.form:'')+(v.stock==='unavailable'?' · Agotada':''));option.value=String(i);option.disabled=v.stock==='unavailable';s.select.append(option);
  }
  const best=p.choices.findIndex(v=>v.stock==='available'||v.stock==='low');
  if(!p.approximate&&best!==-1&&(p.recommend||(p.kind!=='caja-asociada'&&p.choices.length===1)))s.select.value=String(best);

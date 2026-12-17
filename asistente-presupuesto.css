@@ -62,3 +62,5 @@ body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:
 @media(forced-colors:active){
  #hxaDraftDialog :is(input,textarea,select,option){color:FieldText!important;-webkit-text-fill-color:FieldText!important}
 }
+#hxaDraftDialog .hxad-facets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#hxaDraftDialog .hxad-facets button{background:var(--ad-bg)!important;color:var(--ad-fg)!important;border-color:var(--ad-line)!important;box-shadow:none!important;margin:0}

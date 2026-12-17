@@ -78,3 +78,26 @@ test('Connection support is a box; a compatible support does not assume a box',(
   assert.equal(ac.term,'soporte asociado',term);
  }
 });
+test('Opening uses product intent, a bare detector asks rather than guessing',()=>{
+ const door=p('AJ-DOORPROTECT-W','Contacto magnético puerta/ventana - Inalámbrico 868 MHz Jeweller');
+ const plus=p('AJ-DOORPROTECTPLUS-W','Contacto magnético puerta/ventana - Detector impacto e inclinación - Inalámbrico Jeweller');
+ const unrelated=p('AJ-OTHER','Teclado para controlar la puerta de una vivienda');
+ const windowAccessories=p('AJ-DUMMY','Lente para contacto magnético puerta/ventana');
+ for(const term of ['detector de puerta','detector de ventana','contacto magnético']){
+  const [part]=parse('2 '+term,[door,plus,unrelated,windowAccessories]);
+  assert.equal(part.qty,2);assert.equal(part.choices[0].ref,door.ref);assert.equal(part.recommend,true);
+  assert.deepEqual(part.choices.map(p=>p.ref),[door.ref,plus.ref]);
+ }
+ assert.deepEqual(parse('detector de ventana con inclinación',[door,plus])[0].choices.map(x=>x.ref),[plus.ref]);
+ const [ambiguous]=parse('3 detectores Ajax',[door,plus]);
+ assert.equal(ambiguous.qty,3);assert.equal(ambiguous.choices.length,0);assert.ok(ambiguous.options.some(p=>p.short==='Puerta o ventana'));
+});
+test('A generic domo can present labelled turret alternatives without overriding MP or explicit DomeCam',()=>{
+ const dome=p('AJ-DOMECAM-5-W','Cámara IP Domo 5 MP Ajax - Color blanco');
+ const turret=p('AJ-TURRETCAM-5-W','Cámara IP Turret 5 MP Ajax - Color blanco');
+ const wrong=p('AJ-TURRETCAM-8-W','Cámara IP Turret 8 MP Ajax - Color blanco');
+ const r=[dome,turret,wrong];
+ assert.deepEqual(parse('domo de 5 MP blanco',r)[0].choices.map(q=>[q.ref,q.form]),[[dome.ref,'Domo'],[turret.ref,'Turret']]);
+ assert.deepEqual(parse('domecam de 5 MP',r)[0].choices.map(q=>q.ref),[dome.ref]);
+ assert.deepEqual(parse('turret de 5 MP',r)[0].choices.map(q=>q.ref),[turret.ref]);
+});
