@@ -11,7 +11,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="botones.css?v=HXQ-54">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
-  <link rel="stylesheet" href="visiotech_lupa.css?v=panel-20261217-1">
+  <link rel="stylesheet" href="visiotech_lupa.css?v=panel-20261217-2">
   <style>
     @media (max-width: 680px) {
       .budget-card .section-head.budget-head-v2:has(#catalogHealth:not([hidden])) {
@@ -311,12 +311,12 @@
   <dialog id="hxlDialog" aria-labelledby="hxlTitle">
     <div class="hxl-shell">
       <header class="hxl-head">
-        <div><p class="hxl-eyebrow">AJAXCALC · CATÁLOGO EXTERNO</p><h2 id="hxlTitle">Buscar en Visiotech</h2></div>
+        <div><p class="hxl-eyebrow">AJAXCALC · CATÁLOGO EXTERNO</p><h2 id="hxlTitle" tabindex="-1" autofocus>Buscar en Visiotech</h2></div>
         <button id="hxlClose" type="button" class="secondary" aria-label="Cerrar">×</button>
       </header>
       <form id="hxlRemoteForm">
         <label for="hxlQuery">Referencia, marca o descripción</label>
-        <input id="hxlQuery" type="search" autocomplete="off" placeholder="Ej.: UPS, RACK-WALL o extensor PoE" maxlength="100">
+        <input id="hxlQuery" type="search" enterkeyhint="search" autocomplete="off" placeholder="Ej.: UPS, RACK-WALL o extensor PoE" maxlength="100">
         <button id="hxlSearch" type="submit" class="primary">Buscar</button>
       </form>
       <div class="hxl-workspace">
@@ -348,6 +348,6 @@
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=alimentacion-20261120"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
-  <script src="visiotech_lupa.js?v=panel-20261217-1"></script>
+  <script src="visiotech_lupa.js?v=panel-20261217-2"></script>
 </body>
 </html>

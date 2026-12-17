@@ -45,7 +45,7 @@
 #hxlDialog input{
   box-sizing:border-box;min-width:0;height:44px;min-height:44px;border-radius:9px;
   border:1px solid #bbcfc5!important;color:var(--hx-ink)!important;background:var(--hx-paper)!important;
-  background-image:none!important;box-shadow:none!important;font-size:16px;
+  background-image:none!important;box-shadow:none!important;font-size:16px!important;
 }
 #hxlDialog input::placeholder{color:#61746b!important;opacity:1}
 #hxlDialog #hxlQuery{width:100%;margin:0;padding:0 11px}

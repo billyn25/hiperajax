@@ -43,6 +43,7 @@ function indexCsv(fieldsRow){
   const position=(...names)=>names.map(key).map(n=>headers.indexOf(n)).find(i=>i>=0)??-1;
   const nameAt=position('name','reference','referencia','codigo','sku');
   const finalAt=position('precio_venta_cliente_final');
+  const publishedAt=position('published');
   const pvpAt=position('pvp','recommended_retail_price','retail_price','precio_venta','tarifa');
   if(nameAt<0||(finalAt<0&&pvpAt<0)) throw new Error('Selecciona el CSV original de Visiotech. Faltan las columnas de referencia o tarifa.');
   const altRefAt=position('reference','referencia','codigo','sku');
@@ -59,6 +60,8 @@ function indexCsv(fieldsRow){
   };
   const out=new Map(), costAt=headers.indexOf('precionetocompra');
   function add(row){
+    // Published=0 is explicitly unpublished in Visiotech's feed.
+    if(publishedAt>=0&&String(row[publishedAt]??'').trim()==='0')return;
     if(row.length!==headers.length) throw new Error('Hay filas con columnas incompletas en el CSV. Descarga una copia nueva.');
     const name=String(row[nameAt]||'').trim();
     if(!name||name.length>120) return;
@@ -156,7 +159,12 @@ function render(remoteResults=null){
     button.addEventListener('click',()=>choose(p,button));list.append(button);
   }
 }
-$('hxlOpen').addEventListener('click',()=>{dialog.showModal();render();query.focus();});
+$('hxlOpen').addEventListener('click',()=>{
+  dialog.showModal();
+  render();
+  const touchOrCompact=window.matchMedia('(pointer: coarse), (max-width: 700px)').matches;
+  (touchOrCompact ? $('hxlTitle') : query).focus({preventScroll:true});
+});
 $('hxlClose').addEventListener('click',()=>dialog.close());
 query.addEventListener('input',()=>{
   ++searchId;searching=false;action.disabled=false;

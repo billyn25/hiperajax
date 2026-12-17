@@ -76,3 +76,14 @@ test('stock se convierte en estados y no se devuelve el dato del proveedor',asyn
   assert.equal(JSON.parse(body).products[0].availability,'available');
   assert.ok(!body.includes('177')&&!body.includes('39')&&!body.includes('"stock"'));
 });
+
+test('no muestra referencias despublicadas ni las mezcla con su versión publicada',async()=>{
+  const text='Name;Published;PVP;Stock\nVIGENTE-UNO;1;80;High\nVIGENTE-UNO;0;22;None\nSOLO-RETIRADO;0;41;High\nSIN-MARCA;;50;Medium';
+  const h=createHandler({env,fetchCsv:async()=>new Response(text)});
+  const published=JSON.parse((await h(event('vigente'))).body).products;
+  assert.equal(published.length,1);assert.equal(published[0].pvp,80);
+  assert.notEqual(published[0].conflict,true);
+  assert.equal(published[0].availability,'available');
+  assert.equal(JSON.parse((await h(event('retirado'))).body).products.length,0);
+  assert.equal(JSON.parse((await h(event('sin marca'))).body).products.length,1);
+});
