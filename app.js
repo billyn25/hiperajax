@@ -213,6 +213,39 @@ window.HX_VISIO_BUDGET = {
 };
 
 
+let hxCatalogoParaAsistente=[];
+window.HX_CATALOGO_ASISTENTE={
+  rows(){return hxCatalogoParaAsistente.map(p=>({
+    ref:p.name, brand:p.brand, pvp:p.pvp, description:p.description||p.short_description, family:p.family,
+    related_products:p.related_products, stock:hxEstadoAsistente(p)
+  }));},
+  append(items){
+    if(!Array.isArray(items)||!items.length||items.length>20)return false;
+    const verified=[];
+    for(const line of items){
+      const matches=hxCatalogoParaAsistente.filter(p=>hxRefProducto(p.name)===hxRefProducto(line.ref));
+      const p=matches[0];
+      if(matches.length!==1||!Number.isInteger(line.qty)||line.qty<1||line.qty>99||!p||p.pvp<=0||!hxPrecioIgual(p.pvp,line.pvp)||hxEstadoAsistente(p)==='unavailable')return false;
+      const desc=hxDescripcionCortaProducto(p);
+      verified.push({name:p.name,brand:p.brand||'',pvp:p.pvp,desc,short_description:desc,stock:p.stock,precio_neto_compra:p.precio_neto_compra,es_familia_ajax:hxFamiliaAjax(p),origen_catalogo:'visio-puntual',qty:line.qty,dto:descuentoActual()});
+    }
+    const start=lineas.length;
+    lineas.push(...verified);
+    try{render();}catch(_error){lineas.splice(start);try{render();}catch(_error2){}return false;}
+    hxToastGlobal(verified.length+' partidas añadidas','ok');
+    return true;
+  }
+};
+function hxEstadoAsistente(p){
+  const v=String(p.stock??'').trim();
+  if(!v)return 'unknown';
+  const key=normaliza(v).replace(/[^a-z0-9]+/g,'');
+  if(['high','alto','mucho','disponible','available','instock','enstock'].includes(key))return 'available';
+  if(['medium','medio','low','bajo','poco','limited','limitado'].includes(key))return 'low';
+  if(['none','sinstock','agotado','outofstock','unavailable','nodisponible','zero'].includes(key))return 'unavailable';
+  if(/^\d+$/.test(v)){const n=Number(v);return n>=10?'available':n>0?'low':'unavailable';}
+  return 'unknown';
+}
 function normaliza(s){ return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
 
 /* =====================================================
@@ -3139,6 +3172,7 @@ async function cargarCatalogo(){
     catch(errorManual){ console.warn('No se pudo cargar catalogo_manual.csv.', errorManual); }
 
     const base = parseCSVRobusto175(baseTxt);
+    hxCatalogoParaAsistente = origen==='remoto + manual'?base.slice():[];
     const manual = manualTxt ? parseCSVRobusto175(manualTxt) : [];
     hxCostesVisioCoincidentes=hxIndexarCostesVisioCoincidentes(origen==='remoto + manual'?base:[]);
     productos = hxUnirCatalogos(base, manual);
@@ -3161,6 +3195,7 @@ async function cargarCatalogo(){
     }catch(_error){}
   }catch(e){
     productos = [];
+    hxCatalogoParaAsistente=[];
     hxCostesVisioCoincidentes.clear();
     const msg = 'No se pudo cargar el catálogo remoto ni la copia local.';
     if(prev) prev.textContent = msg;

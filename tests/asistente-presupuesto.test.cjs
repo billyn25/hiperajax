@@ -1,0 +1,48 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+global.ajaxFacetas=require('../facetas.js');
+global.ajaxCoincidencias=require('../coincidencias.js');
+const {parse,boxes}=require('../asistente-presupuesto.js');
+const p=(ref,description,stock='available',more={})=>({ref,description,stock,brand:'Ajax',pvp:99,family:'Ajax CCTV',...more});
+const white=p('AJ-BULLETCAM-8-W','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color blanco'),
+black=p('AJ-BULLETCAM-8-B','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color negro'),
+wj=p('AJ-JUNCTIONBOX-W','Caja de conexiones - Para cámaras Bullet, Domo y Turret Ajax - Color blanco','low'),
+bj=p('AJ-JUNCTIONBOX-B','Caja de conexiones - Para cámaras Bullet, Domo y Turret Ajax - Color negro','unavailable'),
+nvr=p('AJ-NVR108-B','Grabador NVR de 8 canales Ajax');
+const cat=[white,black,wj,bj,nvr];
+test('Five bullets with matching boxes, resolution and colour retained',()=>{
+ const [camera,accessory]=parse('5 camaras bulet blancas de 8 megapixeles y su soporte de conexiones',cat);
+ assert.equal(camera.qty,5);
+ assert.equal(camera.recommend,true);
+ assert.deepEqual(camera.choices.map(p=>p.ref),[white.ref]);
+ assert.equal(accessory.kind,'caja-asociada');
+ assert.deepEqual(boxes(white,cat).map(x=>[x.ref,x.match]),[[wj.ref,'Compatible por familia según el CSV']]);
+ assert.equal(boxes(black,cat)[0].stock,'unavailable');
+});
+test('Do not infer box for an unlisted camera variant',()=>{
+ const camera=p('AJ-BULLETCAM-8-HL-W','Cámara IP Bullet 8 MP Ajax');
+ assert.deepEqual(boxes(camera,cat),[]);
+ assert.deepEqual(boxes({...camera,related_products:wj.ref},cat).map(x=>x.ref),[wj.ref]);
+});
+test('Do not put 5 cameras on a 4-channel recorder',()=>{
+ const [record,camera]=parse('un grabador de 4 canales con 5 bullet',cat);
+ assert.equal(record.choices.length,0);
+ assert.match(record.pending,/supera/);
+ assert.equal(camera.qty,5);
+});
+test('Filtered bridge validates every line before adding and preserves existing items',()=>{
+ const src=fs.readFileSync(require.resolve('../app.js'),'utf8');
+ const block=src.slice(src.indexOf('let hxCatalogoParaAsistente='),src.indexOf('function normaliza('));
+ const empty={name:'Línea previa'};
+ const lineas=[empty], w={};
+ const c=vm.createContext({window:w,lineas,hxRefProducto:s=>s.toUpperCase(),normaliza:s=>s.toLowerCase(),hxPrecioIgual:(x,y)=>x===y,hxDescripcionCortaProducto:p=>p.description,hxFamiliaAjax:()=>true,descuentoActual:()=>20,hxToastGlobal:()=>{},render:()=>{}});
+ vm.runInContext(block,c);
+ c.filtered=[{name:white.ref,description:white.description,pvp:99,stock:'high'},{name:wj.ref,description:wj.description,pvp:99,stock:'low'}];
+ vm.runInContext('hxCatalogoParaAsistente=filtered;',c);
+ assert.equal(w.HX_CATALOGO_ASISTENTE.append([{ref:white.ref,pvp:99,qty:5},{ref:wj.ref,pvp:90,qty:5}]),false);
+ assert.deepEqual(lineas,[empty]);
+ assert.equal(w.HX_CATALOGO_ASISTENTE.append([{ref:white.ref,pvp:99,qty:5},{ref:wj.ref,pvp:99,qty:5}]),true);
+ assert.equal(lineas[0],empty);
+ assert.deepEqual(lineas.slice(1).map(x=>[x.name,x.qty,x.dto]),[[white.ref,5,20],[wj.ref,5,20]]);
+});
