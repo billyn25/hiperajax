@@ -1557,6 +1557,25 @@ function hxDecorateCompatButtons(){
   requestAnimationFrame(hxDecorateCompatButtons);
 }
 
+let hxCostesVisioCoincidentes=new Map();
+function hxIndexarCostesVisioCoincidentes(filas){
+  const costes=new Map();
+  for(const p of filas){
+    const ref=hxRefProducto(p?.name);
+    if(!ref)continue;
+    const dato=numero(p?.precio_neto_compra);
+    const coste=Number.isFinite(dato)&&dato>0?dato:0;
+    if(!costes.has(ref))costes.set(ref,coste);
+    else if(costes.get(ref)!==coste)costes.set(ref,0);
+  }
+  return costes;
+}
+function hxCosteLineaVisio(linea){
+  const costePropio=numero(linea?.precio_neto_compra);
+  if(Number.isFinite(costePropio)&&costePropio>0)return costePropio;
+  return hxCostesVisioCoincidentes.get(hxRefProducto(linea?.name))||0;
+}
+
 function render(){
   const body=$('#tbody');
   if(!lineas.length){ body.innerHTML='<tr><td colspan="7" class="empty">Añade productos para crear el presupuesto.</td></tr>'; }
@@ -1584,20 +1603,21 @@ function render(){
     const costeLinea = numero(l.precio_neto_compra);
     const costeCatalogo = numero(productoCatalogo?.precio_neto_compra);
     // Única referencia: precio_neto_compra del CSV, conservada con el mismo nombre en todo el flujo.
-    const costeUnitario = l.origen_catalogo==='visio-puntual' || costeLinea > 0 ? costeLinea : costeCatalogo;
+    const esVisioPuntual=l.origen_catalogo==='visio-puntual';
+    const costeUnitario=esVisioPuntual?hxCosteLineaVisio(l):costeLinea>0?costeLinea:costeCatalogo;
     const cantidad = Math.max(1, numero(l.qty) || 1);
     const descuentoLinea = Math.max(0, Math.min(100, numero(l.dto) || 0));
     const precioFinalUnitario = numero(l.pvp) * (1 - descuentoLinea / 100);
     const costeTotalLinea = costeUnitario * cantidad;
     // Se compara exactamente lo que muestra el total de la línea contra el coste total de esas unidades.
-    const bajoCoste = costeUnitario > 0 && total < costeTotalLinea;
+    const bajoCoste=costeUnitario>0&&(esVisioPuntual?Math.round(total*100)<Math.round(costeTotalLinea*100):total<costeTotalLinea);
     const avisoCoste = bajoCoste
-      ? `<span class="hx-cost-warning" title="Precio final unitario ${fmt.format(precioFinalUnitario)} inferior al coste ${fmt.format(costeUnitario)}">⚠ Venta bajo coste</span>`
+      ? `<span class="hx-cost-warning" title="${esVisioPuntual?'El precio final es inferior al coste':`Precio final unitario ${fmt.format(precioFinalUnitario)} inferior al coste ${fmt.format(costeUnitario)}`}">⚠ Venta bajo coste</span>`
       : '';
     const fueraAjax=hxPuedeAvisarDescuento(l,productoCatalogo);
     const descuentoAlto=fueraAjax && descuentoLinea>50;
     const etiquetaDescuento=descuentoAlto?'Descuento superior al 50 % en un producto fuera de Ajax':'Descuento de esta línea (%)';
-    return `<tr class="${[l.manual?'manual-row':'',bajoCoste?'hx-bajo-coste':''].filter(Boolean).join(' ')}" data-linea-index="${i}" data-coste-unitario="${costeUnitario}" data-precio-final-unitario="${precioFinalUnitario}"${bajoCoste?` title="Aviso: total de línea ${fmt.format(total)} inferior al coste total ${fmt.format(costeTotalLinea)}"`:''}><td class="product-cell"><span class="hx-product-ref">${producto}</span>${stockHtml}${avisoCoste}</td><td>${descripcion}</td><td class="num">${pvp}</td><td class="num qty-cell"><div class="line-qty-stepper"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},-1)" title="Bajar cantidad">−</button><input class="qty-input line-qty-input" type="number" min="1" value="${l.qty}" onchange="setLinea(${i},'qty',this.value)"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},1)" title="Subir cantidad">+</button></div></td><td class="num"><input class="dto-input${descuentoAlto?' hx-descuento-alto':''}" type="number" min="0" max="100" step="0.01" value="${l.dto||0}" title="${etiquetaDescuento}" aria-label="${etiquetaDescuento}" oninput="hxPintarAvisoDescuento(this,${fueraAjax})" onchange="setLinea(${i},'dto',this.value)"></td><td class="num"><b>${fmt.format(total)}</b></td><td class="num row-actions"><button type="button" class="drag-btn" title="Mantén y arrastra para mover" aria-label="Mover línea"><span></span><span></span><span></span></button><button class="trash" onclick="delLinea(${i})" title="Eliminar línea" aria-label="Eliminar línea"><span class="ui-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></svg></span></button></td></tr>`;
+    return `<tr class="${[l.manual?'manual-row':'',bajoCoste?'hx-bajo-coste':''].filter(Boolean).join(' ')}" data-linea-index="${i}" data-coste-unitario="${esVisioPuntual?costeLinea:costeUnitario}" data-precio-final-unitario="${precioFinalUnitario}"${bajoCoste?` title="${esVisioPuntual?'Aviso: venta bajo coste':`Aviso: total de línea ${fmt.format(total)} inferior al coste total ${fmt.format(costeTotalLinea)}`}"`:''}><td class="product-cell"><span class="hx-product-ref">${producto}</span>${stockHtml}${avisoCoste}</td><td>${descripcion}</td><td class="num">${pvp}</td><td class="num qty-cell"><div class="line-qty-stepper"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},-1)" title="Bajar cantidad">−</button><input class="qty-input line-qty-input" type="number" min="1" value="${l.qty}" onchange="setLinea(${i},'qty',this.value)"><button type="button" class="line-qty-btn" onclick="cambiarQtyLinea(${i},1)" title="Subir cantidad">+</button></div></td><td class="num"><input class="dto-input${descuentoAlto?' hx-descuento-alto':''}" type="number" min="0" max="100" step="0.01" value="${l.dto||0}" title="${etiquetaDescuento}" aria-label="${etiquetaDescuento}" oninput="hxPintarAvisoDescuento(this,${fueraAjax})" onchange="setLinea(${i},'dto',this.value)"></td><td class="num"><b>${fmt.format(total)}</b></td><td class="num row-actions"><button type="button" class="drag-btn" title="Mantén y arrastra para mover" aria-label="Mover línea"><span></span><span></span><span></span></button><button class="trash" onclick="delLinea(${i})" title="Eliminar línea" aria-label="Eliminar línea"><span class="ui-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></svg></span></button></td></tr>`;
   }).join('');
   const c=calc();
   $('#subtotalBruto').textContent=fmt.format(c.subtotalBruto);
@@ -3120,6 +3140,7 @@ async function cargarCatalogo(){
 
     const base = parseCSVRobusto175(baseTxt);
     const manual = manualTxt ? parseCSVRobusto175(manualTxt) : [];
+    hxCostesVisioCoincidentes=hxIndexarCostesVisioCoincidentes(origen==='remoto + manual'?base:[]);
     productos = hxUnirCatalogos(base, manual);
     window.HX_CATALOGO_ORIGEN = origen;
     if(productos.length) window.dispatchEvent(new Event('hx:price-catalog-ready'));
@@ -3140,6 +3161,7 @@ async function cargarCatalogo(){
     }catch(_error){}
   }catch(e){
     productos = [];
+    hxCostesVisioCoincidentes.clear();
     const msg = 'No se pudo cargar el catálogo remoto ni la copia local.';
     if(prev) prev.textContent = msg;
     console.error('Error cargando catálogo:', e);
@@ -5466,11 +5488,12 @@ function hxDiagnosticarCatalogo(opciones={}){
       if(!linea || linea.manual || linea.separador) return;
       const ref = hxCatalogRef(linea.name);
       const vigente = porRef.get(ref);
-      const coste = hxCatalogMoney(linea.precio_neto_compra || vigente?.producto?.precio_neto_compra);
+      const esVisioPuntual=linea.origen_catalogo==='visio-puntual';
+      const coste=esVisioPuntual?hxCosteLineaVisio(linea):hxCatalogMoney(linea.precio_neto_compra || vigente?.producto?.precio_neto_compra);
       const pvp = hxCatalogMoney(linea.pvp);
       const dto = Math.max(0,Math.min(100,Number(linea.dto)||0));
       const precioFinal = pvp * (1-dto/100);
-      if(coste > 0 && precioFinal < coste){
+      if(coste>0&&(esVisioPuntual?Math.round(precioFinal*100)<Math.round(coste*100):precioFinal<coste)){
         salida.push({
           ref:ref || String(linea.name||''),
           linea:index+1,
