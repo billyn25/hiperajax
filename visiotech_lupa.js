@@ -195,10 +195,10 @@ remote.addEventListener('submit',async e=>{
 });
 detail.addEventListener('submit',e=>{
   e.preventDefault();if(!selected||save.disabled||!detail.reportValidity())return;
-  const {name,brand,pvp,description,short_description,category,family,subcategory}=selected;
+  const {name,brand,pvp,description,short_description,category,family,subcategory,precio_neto_compra}=selected;
   const stock=({available:'Disponible',low:'Bajo',unavailable:'Agotado'})[selected.availability]||'';
   const qty=Number($('hxlQty').value);
-  const result=window.HX_VISIO_BUDGET.add({name,brand,pvp,description:short_description||description,stock,category,family,subcategory},qty);
+  const result=window.HX_VISIO_BUDGET.add({name,brand,pvp,description:short_description||description,stock,category,family,subcategory,precio_neto_compra},qty);
   if(!result.ok){$('hxlWarning').textContent=result.message;return;}
   resetSelection();
   dialog.close();

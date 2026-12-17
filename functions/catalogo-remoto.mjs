@@ -1,3 +1,4 @@
+import { authFailure } from '../lib/ajax-session.mjs';
 import { Readable } from "node:stream";
 import { parse } from "csv-parse";
 import { methodNotAllowed } from "./http.mjs";
@@ -485,6 +486,8 @@ async function crearCatalogoAjax(response) {
 }
 
 export async function handler(event) {
+  const denied = await authFailure(event);
+  if(denied) return denied;
   if (event.httpMethod === "OPTIONS") {
     return { statusCode: 204, headers: CORS_HEADERS, body: "" };
   }
@@ -517,8 +520,8 @@ export async function handler(event) {
       headers: {
         ...CORS_HEADERS,
         "Content-Type": "text/csv; charset=utf-8",
-        "Cache-Control": "public, max-age=900",
-        "Netlify-CDN-Cache-Control": "public, durable, s-maxage=172800, stale-while-revalidate=7200",
+        "Cache-Control": "private, no-store",
+        "Netlify-CDN-Cache-Control": "no-store",
         "X-HiperAjax-Products": String(result.products),
         "X-HiperAjax-Source": "visiotech-csv-parse-stream",
         "X-HiperAjax-Time-Ms": String(elapsedMs),

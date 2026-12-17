@@ -1,3 +1,4 @@
+import { authFailure } from '../lib/ajax-session.mjs';
 import { getDatabase } from './mongo.mjs';
 import { methodNotAllowed } from './http.mjs';
 
@@ -30,6 +31,8 @@ function candidatosValidos(value, refsSet, ahora){
 }
 
 export async function handler(event){
+  const denied = await authFailure(event);
+  if(denied) return denied;
   if(event.httpMethod === 'OPTIONS') return {statusCode:204, headers:CORS_HEADERS, body:''};
   if(event.httpMethod !== 'POST'){
     const response = methodNotAllowed(['POST','OPTIONS']);

@@ -1,7 +1,10 @@
+import { authFailure } from '../lib/ajax-session.mjs';
 import { getDatabase } from "./mongo.mjs";
 import { json, methodNotAllowed } from "./http.mjs";
 
 export async function handler(event) {
+  const denied = await authFailure(event);
+  if(denied) return denied;
   if (event.httpMethod !== "GET") return methodNotAllowed(["GET"]);
 
   try {

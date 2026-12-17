@@ -15,3 +15,7 @@
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 
+
+[[edge_functions]]
+  function = "ajaxcalc-page"
+  path = "/*"

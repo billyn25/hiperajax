@@ -1,3 +1,4 @@
+import { authFailure } from '../lib/ajax-session.mjs';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { parse as csvRows } from 'csv-parse';
@@ -45,7 +46,7 @@ export function clasificarDisponibilidad(value){
   if(/^[+>]?[\s]*[1-9]\d*(?:[.,]0+)?(?:\s*(?:uds?\.?|unidades|units))?$/.test(text)) return 'available';
   return 'unknown';
 }
-export async function leerIndice(response) {
+export async function leerIndice(response, {includeNetCost=false}={}) {
   if(!response.ok||Number(response.headers.get('content-length'))>MAX_BYTES||!response.body){
     throw new Error('cabeceras');
   }
@@ -69,12 +70,12 @@ export async function leerIndice(response) {
     }
     const rows=index?.finish()??[];
     if(!rows.length) throw new Error('sin filas');
-    return rows.map(({needle,name,alias,brand,pvp,description,short_description,category,family,subcategory,conflict,stock})=>({
-      needle,name,alias,brand,pvp,description:description.slice(0,800),short_description:short_description.slice(0,320),category,family,subcategory,conflict,availability:clasificarDisponibilidad(stock)
+    return rows.map(({needle,name,alias,brand,pvp,description,short_description,category,family,subcategory,conflict,stock,precio_neto_compra})=>({
+      needle,name,alias,brand,pvp,...(includeNetCost&&!conflict&&Number.isFinite(precio_neto_compra)&&precio_neto_compra>0?{precio_neto_compra}:{}),description:description.slice(0,800),short_description:short_description.slice(0,320),category,family,subcategory,conflict,availability:clasificarDisponibilidad(stock)
     }));
   }finally{input.destroy();parser.destroy();}
 }
-export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,originalCsvUrl=''}={}) {
+export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,originalCsvUrl='',includeNetCost=false}={}) {
   let snapshot=null,pending=null;
   async function load(url){
     const id=digest(url.href).toString('hex');
@@ -82,8 +83,8 @@ export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,origi
     if(pending?.id===id) return pending.promise;
     const promise=(async()=>{
       const response=await fetchFeed(url,fetchCsv);
-      // Procesar el CSV completo en flujo, sin acumular todas sus celdas ni costes.
-      const indexedRows=await leerIndice(response);
+      // Procesar el CSV completo en flujo, sin acumular todas sus celdas.
+      const indexedRows=await leerIndice(response,{includeNetCost});
       snapshot={id,checkedAt:now(),rows:indexedRows};
       return snapshot;
     })();
@@ -111,9 +112,11 @@ export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,origi
 // Reutiliza el origen del conector anterior, no su respuesta filtrada.
 let productionHandler;
 export async function handler(event) {
+  const denied = await authFailure(event);
+  if(denied) return denied;
   if(!productionHandler){
     const {obtenerUrlCsvOriginal}=await import('./catalogo-remoto.mjs');
-    productionHandler=createHandler({originalCsvUrl:obtenerUrlCsvOriginal()});
+    productionHandler=createHandler({originalCsvUrl:obtenerUrlCsvOriginal(),includeNetCost:true});
   }
   return productionHandler(event);
 }

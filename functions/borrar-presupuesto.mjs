@@ -1,8 +1,11 @@
+import { authFailure } from '../lib/ajax-session.mjs';
 import { ObjectId } from "mongodb";
 import { getDatabase } from "./mongo.mjs";
 import { json, methodNotAllowed, parseJsonBody } from "./http.mjs";
 
 export async function handler(event) {
+  const denied = await authFailure(event);
+  if(denied) return denied;
   if (!["POST", "DELETE"].includes(event.httpMethod)) return methodNotAllowed(["POST", "DELETE"]);
 
   const parsed = parseJsonBody(event);

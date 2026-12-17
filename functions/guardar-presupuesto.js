@@ -117,6 +117,9 @@ async function obtenerNumero(db) {
 }
 
 exports.handler = async function (event) {
+  const { authFailure } = await import('../lib/ajax-session.mjs');
+  const denied = await authFailure(event);
+  if(denied) return denied;
   if (event.httpMethod === 'OPTIONS') {
     return respuesta(204, {});
   }
