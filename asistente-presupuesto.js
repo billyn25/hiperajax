@@ -9,6 +9,8 @@ const boundary=new RegExp('\\s*[+;,\\n]\\s*|\\s+(?:y|con)\\s+(?=(?:'+number+'\\s
 const qtyRx=new RegExp('^('+number+')\\s+');
 const data=[];
 const rankStock={available:0,low:1,unknown:2,unavailable:3};
+// Ajax colour suffixes identify the actual variant, not another colour mentioned in the description.
+const ajaxColour=p=>/^AJ-/i.test(p.ref)&&normalize(p.brand).startsWith('ajax')?/-([BW])$/i.exec(p.ref)?.[1]?.toUpperCase():undefined;
 const format=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 const fmt=n=>format.format(n);
 const unitTotal=rows=>rows.reduce((s,p)=>s+Math.round(p.pvp*100)*p.qty,0)/100;
@@ -215,13 +217,32 @@ function pick(text,source=data,replaceBrand=false){
   return lens&&Number(lens.replace(',','.'))===wanted;
  });
  if(brand)candidates=candidates.filter(p=>normalize(p.brand).includes(brand));
- if(colour)candidates=candidates.filter(p=>new RegExp(/negr/.test(colour)?'-b$':'-w$','i').test(p.ref)||normalize(p.description).includes(colour));
+ if(colour){
+  const wanted=/negr/.test(colour)?'B':'W';
+  const suffix=new RegExp('-'+wanted+'$','i');
+  candidates=candidates.filter(p=>ajaxColour(p)?ajaxColour(p)===wanted:suffix.test(p.ref)||normalize(p.description).includes(colour));
+ }
  if(required&&kind!=='humo'&&!(kind==='foto'&&required==='phod'))candidates=candidates.filter(p=>required==='2g'?!/-4g-/i.test(p.ref)&&/gprs/i.test(p.description):normalize(p.ref+' '+p.description).includes(required));
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
  if(kind==='central'&&cellularAlarm&&!/\b(?:autonom\w*|sin (?:luz|corriente|electricidad)|battery hub|bateria)\b/.test(term))candidates=candidates.filter(p=>!/^AJ-HUBBP(?:-|$)/i.test(p.ref));
  const typedExtra=p=>kind==='central'&&asAlarmBase&&!explicitHub&&!/^AJ-HUB2-/i.test(p.ref)?1:kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
  const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
  const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||(kind==='foto'&&!demand?.outside?Number(Boolean(facetas?.item(a).outside))-Number(Boolean(facetas?.item(b).outside)):0)||(kind==='foto'&&!demand?.demand?Number(Boolean(facetas?.item(a).demand))-Number(Boolean(facetas?.item(b).demand)):0)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
+ // Prefer white within the same model and availability, without changing the model recommendation.
+ if(!colour&&kind!=='referencia'){
+  const positions=new Map(all.map((p,i)=>[p.ref.toUpperCase(),i]));
+  for(let i=0;i<all.length;i++){
+   const black=all[i];
+   if(ajaxColour(black)!=='B')continue;
+   const j=positions.get(black.ref.toUpperCase().replace(/-B$/,'-W'));
+   const white=all[j];
+   if(j>i&&white&&ajaxColour(white)==='W'&&black.stock===white.stock){
+    [all[i],all[j]]=[white,black];
+    positions.set(white.ref.toUpperCase(),i);
+    positions.set(black.ref.toUpperCase(),j);
+   }
+  }
+ }
  const choices=domoAlternatives?[...all.filter(p=>typeRank(p)===0).slice(0,8),...all.filter(p=>typeRank(p)===1).slice(0,4)]:all.slice(0,12);
  return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:(asAlarmBase&&kind==='central')||/^(?:sirena|teclado)-alarma$/.test(kind)||Boolean(profile)||kind==='referencia'||kind==='camara'||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
 }
