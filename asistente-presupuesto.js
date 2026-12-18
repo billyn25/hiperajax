@@ -89,13 +89,15 @@ function pick(text,source=data,replaceBrand=false){
  const brand=replaceBrand?'':/\b(ajax|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.exec(term)?.[1]??'';
  const required=/\b(4g|2g|phod|co|fibra|hdr)\b/.exec(term)?.[1];
  const demand=facetas?.request(term);
+ if(demand?.photo&&!demand.noDemand&&!demand.noCamera&&/\b(?:(?:bajo|a)\s+demanda|a\s+peticion)\b/.test(term))demand.demand=true;
  const storage=facetas?.storage(term);
  const profile=detectorProfiles.find(p=>p.intent.test(term));
  const colour=/\b(negro|negra|blanco|blanca)s?\b/.exec(term)?.[1];
  const sku=source.find(p=>compact(p.ref)===key);
  let kind='general',title=term,candidates=[],pending='',approximate=false,domoAlternatives=false;
  const wantsKit=alarmKit.test(term);
- const asAlarmBase=brand==='ajax'&&alarmSystem.test(term)&&!wantsKit;
+ const cellularAlarm=alarmSystem.test(term)&&/\b(?:4g|2g)\b/.test(term);
+ const asAlarmBase=(brand==='ajax'||cellularAlarm)&&alarmSystem.test(term)&&!wantsKit;
  const explicitHub=/\bhub\s*2\b|\bhub\s*plus\b/.test(term);
  const desc=p=>normalize(p.description+' '+p.family);
  const isCentral=p=>/\bcentrales\b/.test(normalize(p.family))&&/^central\s+(?:receptora|de alarma)/.test(normalize(p.description));
@@ -134,7 +136,8 @@ function pick(text,source=data,replaceBrand=false){
   });
  }
  else if(asAlarmBase||/^(?:central(?:es)?|hub(?:\s*2(?:\s*plus)?)?|hubplus)\b/.test(term)){
-  kind='central';const h2=/\bhub\s*2\b/.test(term);const plus=/\bplus\b/.test(term);title=h2?'Central Hub 2'+(plus?' Plus':''):(asAlarmBase?'Central de alarma Ajax':'Central de alarma');
+  kind='central';const h2=/\bhub\s*2\b/.test(term);const plus=/\bplus\b/.test(term);title=h2?'Central Hub 2'+(plus?' Plus':''):('Central de alarma'+(brand==='ajax'?' Ajax':''));
+  if(cellularAlarm)title+=' · '+(/\b4g\b/.test(term)?'4G':'2G');
   candidates=source.filter(p=>isProduct(p)&&isCentral(p)&&(!explicitHub||(h2&&(/^AJ-HUB2-/i.test(p.ref)&&!plus||/^AJ-HUB2PLUS-/i.test(p.ref)&&plus))||(!h2&&/^AJ-HUBPLUS-/i.test(p.ref))));
  }
  else if(/^(?:sirenas?|teclados?|keypad|home\s*siren|street\s*siren)\b/.test(term)){
@@ -151,7 +154,7 @@ function pick(text,source=data,replaceBrand=false){
     &&(!plus||/plus/.test(b))&&(!idReader||/\b(?:rfid|lector)\b/.test(d));
   });
  }
- else if(demand?.photo||/\bmotion\s*cam(?:outdoor)?\b|\bfotodetector(?:es)?\b|(?:detector(?:es)?|sensor(?:es)?)(?:\s+de\s+movimiento)?\s+(?:con|de)\s+foto/.test(term)){
+ else if(!demand?.noCamera&&(demand?.photo||/\bmotion\s*cam(?:outdoor)?\b|\bfotodetector(?:es)?\b|(?:detector(?:es)?|sensor(?:es)?)(?:\s+de\s+movimiento)?\s+(?:con|de)\s+foto/.test(term))){
   kind='foto';title='Detector con foto';
   if(demand?.outside)title+=' · exterior';
   if(demand?.inside)title+=' · interior';
@@ -215,6 +218,7 @@ function pick(text,source=data,replaceBrand=false){
  if(colour)candidates=candidates.filter(p=>new RegExp(/negr/.test(colour)?'-b$':'-w$','i').test(p.ref)||normalize(p.description).includes(colour));
  if(required&&kind!=='humo'&&!(kind==='foto'&&required==='phod'))candidates=candidates.filter(p=>required==='2g'?!/-4g-/i.test(p.ref)&&/gprs/i.test(p.description):normalize(p.ref+' '+p.description).includes(required));
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
+ if(kind==='central'&&cellularAlarm&&!/\b(?:autonom\w*|sin (?:luz|corriente|electricidad)|battery hub|bateria)\b/.test(term))candidates=candidates.filter(p=>!/^AJ-HUBBP(?:-|$)/i.test(p.ref));
  const typedExtra=p=>kind==='central'&&asAlarmBase&&!explicitHub&&!/^AJ-HUB2-/i.test(p.ref)?1:kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
  const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
  const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||(kind==='foto'&&!demand?.outside?Number(Boolean(facetas?.item(a).outside))-Number(Boolean(facetas?.item(b).outside)):0)||(kind==='foto'&&!demand?.demand?Number(Boolean(facetas?.item(a).demand))-Number(Boolean(facetas?.item(b).demand)):0)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
@@ -239,12 +243,12 @@ function parse(text,source=data,correct=true){
  const chunks=corrected.replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(s=>s&&!/^(?:gracias|muchas gracias|por favor|un saludo|saludos)[.!]*$/.test(s));
  // In an Ajax alarm request, "foto sensores" describes the later detector line,
  // not the type of the hub and not a photocell. Do not touch unrelated parts.
- let ajaxAlarm=false;
+ let ajaxAlarm=false, alarmContext=false;
  const result=chunks.slice(0,10).map(clause=>{
   if(/\bhub\s*2(?:\s*plus)?\b|\b(?:hub|central|alarma)\b[^+;,.]*\bajax\b/.test(clause))ajaxAlarm=true;
   const shorthand=/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/i.test(clause);
   const onDemand=/\b(?:bajo demanda|a demanda|a peticion|phod)\b/.test(clause);
-  if(shorthand&&(ajaxAlarm||onDemand||/\bajax\b/.test(clause))&&!/\b(?:fotocelula|barrera|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(clause)){
+  if(shorthand&&(alarmContext||ajaxAlarm||onDemand||/\bajax\b/.test(clause))&&!/\b(?:fotocelula|barrera|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(clause)){
    clause=clause.replace(/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/gi,'detectores con foto');
    if(ajaxAlarm&&!/\bajax\b/.test(clause))clause+=' Ajax';
   }
@@ -252,9 +256,9 @@ function parse(text,source=data,correct=true){
   // Carry the central's meaning forward, even when the original text
   // used an unbranded or misspelled description instead of "Hub Ajax".
   if(part?.kind==='central'){
+   alarmContext=true;
    const brand=part.brand;
-   if(brand)ajaxAlarm=brand==='ajax';
-   else if(part.choices.length&&part.choices.every(p=>/^ajax(?: systems)?$/i.test(p.brand)))ajaxAlarm=true;
+   ajaxAlarm=brand?brand==='ajax':part.choices.length>0&&part.choices.every(p=>/^ajax(?: systems)?$/i.test(p.brand));
   }
   return part;
  }).filter(Boolean);
