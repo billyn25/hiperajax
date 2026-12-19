@@ -1098,3 +1098,11 @@ body.light-mode .hx-product-thumb:hover{
   #pmModal.pm-mobile-preview #pmBackMobile:active,
   #pmModal .pmx-search-mobile-go:active{background:var(--hx-modal-control-hover)!important;}
 }
+
+/* Cierre de sesión del pie: solo presentación. */
+.footer .logout-form{display:inline-block;margin-inline-start:.4rem}
+#ajax-logout-button{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:3px 8px;border:0!important;border-radius:6px!important;box-shadow:none!important;font:inherit;font-weight:650;line-height:1.2;white-space:nowrap;cursor:pointer}
+#ajax-logout-button:focus-visible{outline:2px solid #318163;outline-offset:2px}
+@media (pointer:coarse){#ajax-logout-button{min-height:36px}}
+#ajax-logout-button{background:none!important;color:#a1e2c7!important;text-decoration:underline;text-underline-offset:2px}
+body.light-mode #ajax-logout-button{color:#215c47!important}
