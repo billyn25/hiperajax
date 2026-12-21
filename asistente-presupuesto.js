@@ -291,7 +291,6 @@ function parse(text,source=data,correct=true){
 }
 
 const baselineBulletHlvf=/^AJ-BULLETCAM-(?:5|8)-HLVF-[BW]$/i;
-const superiorBulletHlvf=/^AJ-BULLETCAM-(?:4|8)-HLVF-S-[BW]$/i;
 const genericMountRequest=term=>term==='soporte asociado';
 function boxes(camera,source,request='caja'){
  if(!camera)return [];
@@ -299,43 +298,28 @@ function boxes(camera,source,request='caja'){
   ...boxes(camera,source,'caja asociada').map(p=>({...p,accessoryGroup:'Cajas de conexiones'})),
   ...boxes(camera,source,'soporte de montaje asociado').map(p=>({...p,accessoryGroup:'Soportes de montaje'})),
  ];
- const key=compact(camera.ref), color=/(?:-|_)(B|W)$/i.exec(camera.ref)?.[1]?.toUpperCase();
- const links=p=>String(p.related_products||'').split(/[;,|]+/).map(compact);
- const sameBrand=b=>normalize(b.brand)===normalize(camera.brand);
- const mount=request.startsWith('soporte');
- const location=/\b(?:pared|poste|techo)\b/.exec(request)?.[0];
- const type=b=>/^(?:caja de conexiones|junction box)\b/.test(normalize(b.description))?'caja':/^soporte\b/.test(normalize(b.description))?'soporte':'';
- const mountCamRef=/^AJ-MOUNTCAM-[AB]([12])-([BW])$/i;
- // Their data sheet explicitly specifies wall mounting. Supplier CSV can omit that phrase.
- const fitsLocation=b=>!location||new RegExp('\\b'+location+'\\b').test(normalize(b.description))||
-   (mount&&location==='pared'&&mountCamRef.test(b.ref)&&/^ajax(?: systems)?$/.test(normalize(b.brand)));
- const candidates=source.filter(b=>b?.ref&&Number.isFinite(b.pvp)&&b.pvp>0&&b.ref!==camera.ref&&type(b)===(mount?'soporte':'caja')&&fitsLocation(b));
- const standard=/^AJ-(BULLET|TURRET|DOME)CAM-(?:4|5|8)(?:-0400)?-[BW]$/i.exec(camera.ref)?.[1]?.toLowerCase();
- const alias=standard==='dome'?'domo':standard;
- // Ajax MountCam matrix: 1 = fixed/HL only; 2 = fixed/HL and HLVF.
- // Related-products may contain upsells, so cannot override a documented exclusion.
- const mountCamera=/^AJ-(?:SUPERIOR-)?(?:BULLET|TURRET|DOME)CAM(?:-MINI)?-(?:4|5|8)(?:-(?:0280|0400))?(?:-(HLVF|HL))?-[BW]$/i.exec(camera.ref);
- const cameraVariant=mountCamera?.[1]?.toUpperCase();
- const brandAjax=p=>/^ajax(?: systems)?$/.test(normalize(p.brand));
- return candidates.flatMap(b=>{
-  const label=mount?'Soporte de montaje':'Caja de conexiones';
-  const model=mount&&mountCamRef.exec(b.ref);
-  if(model&&brandAjax(camera)&&brandAjax(b)){
-   if(baselineBulletHlvf.test(camera.ref))return [];
-   const superior=superiorBulletHlvf.test(camera.ref);
-   if(mountCamera||superior){
-    if((cameraVariant==='HLVF'||superior)&&model[1]==='1')return [];
-    if(model[2].toUpperCase()!==color)return [];
-    return [{...b,mountVerified:true,exactRelation:links(camera).includes(compact(b.ref))||links(b).includes(key),match:label+' · compatible con '+camera.ref}];
-   }
-  }
-  if(links(camera).includes(compact(b.ref))||links(b).includes(key))return [{...b,exactRelation:true,match:label+' · referencia relacionada en el CSV'}];
-  const known=mount?/^AJ-MOUNTCAM-[AB][12]-[BW]$/i:/^AJ-JUNCTIONBOX-[BW]$/i;
-  if(alias&&sameBrand(b)&&known.test(b.ref)&&b.ref.endsWith('-'+color)&&new RegExp('\\b'+alias+'\\b').test(normalize(b.description))&&/\bajax\b/i.test(b.description)){
-   return [{...b,exactRelation:false,match:label+' · compatibilidad indicada por familia'}];
-  }
-  return [];
- }).sort((a,b)=>Number(b.exactRelation)-Number(a.exactRelation)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
+ // Same direction and exact IDs as Explorer's Compatibles, never reverse links.
+ const refs=globalThis.hxRelatedRefs?.(camera)??String(camera.related_products||'').split(/[,;|]+/);
+ const id=ref=>String(ref||'').trim().toUpperCase();
+ const links=new Set(refs.map(id).filter(Boolean));
+ const mount=request.startsWith('soporte'), location=/\b(?:pared|poste|techo)\b/.exec(request)?.[0];
+ const mountCam=/^AJ-MOUNTCAM-[AB]([12])-[BW]$/i;
+ const wallFits=(b,description)=>!location||new RegExp('\\b'+location+'\\b').test(description)||
+   (mount&&location==='pared'&&mountCam.test(b.ref)&&/^ajax(?: systems)?$/.test(normalize(b.brand)));
+ const type=(b,d)=>{
+  if(/^(?:switch|conmutador|detector|sensor|contacto magnetico|bateria|pila|camara|grabador|nvr|fuente|inyector)\b/.test(d))return '';
+  const explorer=globalThis.hxCompatFunctionalType?.({...b,name:b.ref})?.key;
+  if(explorer==='cajas_cctv'||/^(?:caja de conexiones|caja conexiones|junction box)\b/.test(d))return 'caja';
+  if(explorer==='soportes'||/^(?:soporte|bracket|wall mount)\b/.test(d))return 'soporte';
+  return '';
+ };
+ return source.flatMap(b=>{
+  if(!b?.ref||!links.has(id(b.ref))||id(b.ref)===id(camera.ref)||!Number.isFinite(b.pvp)||b.pvp<=0)return [];
+  const d=normalize(b.description), model=mount&&mountCam.exec(b.ref);
+  if(type(b,d)!==(mount?'soporte':'caja')||!wallFits(b,d))return [];
+  if(model&&(baselineBulletHlvf.test(camera.ref)||model[1]==='1'&&/-HLVF(?:-|$)/i.test(camera.ref)))return [];
+  return [{...b,exactRelation:true,match:(mount?'Soporte de montaje':'Caja de conexiones')+' · relacionado con '+camera.ref+' en el CSV'}];
+ }).sort((a,b)=>(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
 }
 if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest};
 
@@ -446,7 +430,7 @@ function updateBoxes(s){
  s.part.recommend=!genericMountRequest(s.part.term)&&((s.part.term.startsWith('caja')&&matches.length===1)||exact.length===1);
  s.part.pending=v?(s.part.term.startsWith('soporte')&&baselineBulletHlvf.test(v.ref)
   ?'La BulletCam HLVF normal no admite MountCam. No encontré otro soporte verificado en el CSV filtrado.'
-  :'No hay una coincidencia para esa cámara en el CSV filtrado.'):'Elige primero la cámara.';
+  :'Esa cámara no tiene accesorios de este tipo enlazados en el CSV filtrado.'):'Elige primero la cámara.';
  draw(s);
 }
 const searchButton=form.querySelector?.('button[type="submit"]');

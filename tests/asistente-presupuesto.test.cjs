@@ -5,8 +5,8 @@ global.ajaxFacetas=require('../facetas.js');
 global.ajaxCoincidencias=require('../coincidencias.js');
 const {parse,boxes}=require('../asistente-presupuesto.js');
 const p=(ref,description,stock='available',more={})=>({ref,description,stock,brand:'Ajax',pvp:99,family:'Ajax CCTV',...more});
-const white=p('AJ-BULLETCAM-8-W','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color blanco'),
-black=p('AJ-BULLETCAM-8-B','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color negro'),
+const white=p('AJ-BULLETCAM-8-W','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color blanco','available',{related_products:'AJ-JUNCTIONBOX-W'}),
+black=p('AJ-BULLETCAM-8-B','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color negro','available',{related_products:'AJ-JUNCTIONBOX-B'}),
 wj=p('AJ-JUNCTIONBOX-W','Caja de conexiones - Para cámaras Bullet, Domo y Turret Ajax - Color blanco','low'),
 bj=p('AJ-JUNCTIONBOX-B','Caja de conexiones - Para cámaras Bullet, Domo y Turret Ajax - Color negro','unavailable'),
 nvr=p('AJ-NVR108-B','Grabador NVR de 8 canales Ajax');
@@ -17,7 +17,7 @@ test('Five bullets with matching boxes, resolution and colour retained',()=>{
  assert.equal(camera.recommend,true);
  assert.deepEqual(camera.choices.map(p=>p.ref),[white.ref]);
  assert.equal(accessory.kind,'caja-asociada');
- assert.deepEqual(boxes(white,cat).map(x=>[x.ref,x.match]),[[wj.ref,'Caja de conexiones · compatibilidad indicada por familia']]);
+ assert.deepEqual(boxes(white,cat).map(x=>[x.ref,x.match]),[[wj.ref,'Caja de conexiones · relacionado con '+white.ref+' en el CSV']]);
  assert.equal(boxes(black,cat)[0].stock,'unavailable');
 });
 test('Do not infer box for an unlisted camera variant',()=>{
@@ -55,7 +55,7 @@ test('The 1 TB disk summary never copies the long supplier description',()=>{
  assert.equal(result[2].qty,6);
 });
 test('Generic supports refer back to the turret cameras even after a disk',()=>{
- const camera=p('AJ-TURRETCAM-5-0400-B','Cámara IP Turret 5 MP Ajax - lente 4 mm - color negro');
+ const camera=p('AJ-TURRETCAM-5-0400-B','Cámara IP Turret 5 MP Ajax - lente 4 mm - color negro','available',{related_products:'AJ-MOUNTCAM-A1-B;AJ-JUNCTIONBOX-B'});
  const disk=p('HD4TB-T','Disco duro SATA de 4 TB', 'available',{brand:'Toshiba'});
  const mount=p('AJ-MOUNTCAM-A1-B','Soporte - Para cámaras Bullet, Domo y Turret Ajax - Instalación en pared o poste');
  const wrongBrand=p('OTHER-MOUNTCAM','Soporte para cámaras turret', 'available',{brand:'Other'});
@@ -152,5 +152,18 @@ test('MountCam compatibility distinguishes the standard BulletCam HLVF from Supe
  const standard=p('AJ-BULLETCAM-5-HLVF-W','Cámara IP Bullet 5 MP Ajax','available',{related_products:mount.ref});
  const superior=p('AJ-BULLETCAM-8-HLVF-S-W','Cámara IP Bullet 8 MP Ajax');
  assert.deepEqual(boxes(standard,[mount,wrong],'soporte de pared asociado'),[]);
- assert.deepEqual(boxes(superior,[mount,wrong],'soporte de pared asociado').map(row=>row.ref),[mount.ref]);
+ assert.deepEqual(boxes(superior,[mount,wrong],'soporte de pared asociado'),[]);
+ assert.deepEqual(boxes({...superior,related_products:mount.ref},[mount,wrong],'soporte de pared asociado').map(row=>row.ref),[mount.ref]);
+});
+
+test('Only exact forward references and actual camera mount accessories are offered',()=>{
+ const mount=p('AJ-MOUNTCAM-A1-W','Soporte para cámaras Ajax');
+ const reverse=p('TEST-REVERSE','Soporte para cámaras','available',{related_products:white.ref});
+ const guessed=p('SAME-XYZ','Caja de conexiones para cámaras');
+ const sw=p('TEST-SWITCH','Switch PoE Gigabit');
+ const door=p('AJ-DOORPROTECT-W','Detector de apertura');
+ const kit=p('TEST-OTHER','Soporte de red UN');
+ const camera={...white,related_products:[mount.ref,sw.ref,door.ref,'SAMEXYZ'].join(',')};
+ assert.deepEqual(boxes(camera,[mount,reverse,guessed,sw,door,kit],'soporte asociado').map(x=>x.ref),[mount.ref]);
+ assert.deepEqual(boxes({...white,related_products:''},[mount,reverse,guessed],'soporte asociado'),[]);
 });
