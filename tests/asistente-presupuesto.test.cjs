@@ -65,7 +65,8 @@ test('Generic supports refer back to the turret cameras even after a disk',()=>{
  assert.equal(cam.qty,5);
  assert.equal(drive.choices[0].ref,disk.ref);
  assert.equal(ac.title,'Soporte de cámara');
- assert.deepEqual(boxes(cam.choices[0],rows,ac.term).map(x=>[x.ref,x.exactRelation]),[[mount.ref,false]]);
+ assert.deepEqual(boxes(cam.choices[0],rows,ac.term).map(x=>[x.ref,x.accessoryGroup]),[[bj.ref,'Cajas de conexiones'],[mount.ref,'Soportes de montaje']]);
+ assert.deepEqual(boxes(cam.choices[0],rows,'soporte de pared asociado').map(x=>x.ref),[mount.ref]);
  assert.deepEqual(boxes(cam.choices[0],rows,'soporte de techo asociado'),[]);
 });
 test('Connection support is a box; a compatible support does not assume a box',()=>{
@@ -143,4 +144,13 @@ test('The iPhone example retains the context of a misspelled generic central and
  assert.deepEqual(parts[1].choices.map(p=>p.ref),[inPhod.ref,outside.ref]);
  assert.deepEqual(parse('central de alarma y 6 foto sensores de exterior bajo demanda',q)[1].choices.map(p=>p.ref),[outside.ref]);
  assert.equal(parse('fotosensores para luz ambiente',q)[0].kind,'general');
+});
+
+test('MountCam compatibility distinguishes the standard BulletCam HLVF from Superior',()=>{
+ const mount=p('AJ-MOUNTCAM-B2-W','Soporte para cámaras Ajax');
+ const wrong=p('AJ-MOUNTCAM-A1-W','Soporte para cámaras Ajax');
+ const standard=p('AJ-BULLETCAM-5-HLVF-W','Cámara IP Bullet 5 MP Ajax','available',{related_products:mount.ref});
+ const superior=p('AJ-BULLETCAM-8-HLVF-S-W','Cámara IP Bullet 8 MP Ajax');
+ assert.deepEqual(boxes(standard,[mount,wrong],'soporte de pared asociado'),[]);
+ assert.deepEqual(boxes(superior,[mount,wrong],'soporte de pared asociado').map(row=>row.ref),[mount.ref]);
 });
