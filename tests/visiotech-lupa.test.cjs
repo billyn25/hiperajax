@@ -47,7 +47,14 @@ test('también puede encontrarse por el SKU alternativo del proveedor',()=>{
   assert.equal(find(results,'sf 4ge')[0].name,'Equipo PoE');
   assert.equal(find(results,'4ge-din')[0].alias,'SF-4GE-DIN');
 });
-test('usa el campo de venta actual sin confundir coste, MSRP ni categoría',()=>{
+test('usa PVP del proveedor y nunca el precio final, coste, MSRP ni categoría',()=>{
   const results=parse('name;Pvp;Precio_venta_cliente_final;Precio_neto_compra;Msrp;Category_id\nTEST1;;120,50;70,10;180;147\nTEST2;;;70,10;180;147\nTEST3;99;120,50;70,10;180;147\nTEST4;99;;70,10;180;147');
-  assert.deepEqual(results.map(p=>p.pvp),[120.5,0,120.5,99]);
+  assert.deepEqual(results.map(p=>p.pvp),[0,0,99,99]);
+});
+
+test('el PVP es el del proveedor para las tres referencias de ejemplo; nunca se confunde con otro precio',()=>{
+ const rows=parse('name;PVP;precio_venta_cliente_final;precio_neto_compra;published\nEUFY-CLEAN-OMNI-C28;990;606.15;450;1\nEUFY-CLEAN-ROBOVAC-L35-HYBRID;260;379;100;1\nEUFY-HYDROJET-S2-ROBOT;1780;1039.5;750;1');
+ assert.deepEqual(rows.map(p=>p.pvp),[990,260,1780]);
+ assert.deepEqual(rows.map(p=>p.precio_neto_compra),[450,100,750]);
+ assert.throws(()=>parse('name;precio_venta_cliente_final;precio_neto_compra\nTEST;606.15;449'),/Faltan/);
 });

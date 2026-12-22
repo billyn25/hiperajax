@@ -42,10 +42,9 @@ function indexCsv(fieldsRow){
   const headers=fieldsRow.map(key);
   const position=(...names)=>names.map(key).map(n=>headers.indexOf(n)).find(i=>i>=0)??-1;
   const nameAt=position('name','reference','referencia','codigo','sku');
-  const finalAt=position('precio_venta_cliente_final');
   const publishedAt=position('published');
   const pvpAt=position('pvp','recommended_retail_price','retail_price','precio_venta','tarifa');
-  if(nameAt<0||(finalAt<0&&pvpAt<0)) throw new Error('Selecciona el CSV original de Visiotech. Faltan las columnas de referencia o tarifa.');
+  if(nameAt<0||pvpAt<0) throw new Error('Selecciona el CSV original de Visiotech. Faltan las columnas de referencia o PVP.');
   const altRefAt=position('reference','referencia','codigo','sku');
   const stockColumns=['stock_label','stock','quantity','available_stock','stock_available','existencias'].map(name=>position(name)).filter(i=>i>=0);
   const fields={
@@ -72,7 +71,7 @@ function indexCsv(fieldsRow){
     else if(field.parent&&category&&key(field.parent)!==key(category)){
       subcategory=subcategory||family;family=category;category=field.parent;
     }else if(!category) category=field.parent||path[0]||'';
-    const p={name,alias:altRefAt!==nameAt?String(row[altRefAt]||'').trim().slice(0,120):'',brand:field.brand.slice(0,120),pvp:money(String(row[finalAt]??'').trim()?row[finalAt]:row[pvpAt]),description:field.description.slice(0,4000),
+    const p={name,alias:altRefAt!==nameAt?String(row[altRefAt]||'').trim().slice(0,120):'',brand:field.brand.slice(0,120),pvp:money(row[pvpAt]),description:field.description.slice(0,4000),
       short_description:field.short_description.slice(0,1000),stock:(stockColumns.map(i=>text(row[i])).find(Boolean)||'').slice(0,120),
       related_products:field.related_products.slice(0,4000),category:category.slice(0,100),
       family:family.slice(0,100),subcategory:subcategory.slice(0,100)};

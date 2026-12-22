@@ -4,7 +4,7 @@ import {createHandler,clasificarDisponibilidad} from '../functions/visiotech-lup
 
 const url='https://www.visiotechsecurity.com/fixture';
 const env={VISIOTECH_CSV_URL:url};
-const csv='name;brand;precio_venta_cliente_final;precio_neto_compra;category_path;description\nAJ-HOME;Ajax;100,12;80,15;Alarma > Central;Kit\nDVM-4GE-DIN;Otra marca;47,90;22,65;Red > Extensores > PoE;Extensor para carril DIN\nSIN-PVP;Otra marca;;10;Red;Extensor\nDUPE;Marca;20;10;Red;Algo\nDUPE;Marca;21;10;Red;Algo';
+const csv='name;brand;PVP;precio_venta_cliente_final;precio_neto_compra;category_path;description\nAJ-HOME;Ajax;100,12;110,20;80,15;Alarma > Central;Kit\nDVM-4GE-DIN;Otra marca;47,90;39;22,65;Red > Extensores > PoE;Extensor para carril DIN\nSIN-PVP;Otra marca;;15;10;Red;Extensor\nDUPE;Marca;20;25;10;Red;Algo\nDUPE;Marca;21;25;10;Red;Algo';
 const event=q=>({httpMethod:'POST',headers:{},body:JSON.stringify({q})});
 test('cerrado sin URL válida o con una búsqueda no válida',async()=>{
   let calls=0;
@@ -86,4 +86,14 @@ test('no muestra referencias despublicadas ni las mezcla con su versión publica
   assert.equal(published[0].availability,'available');
   assert.equal(JSON.parse((await h(event('retirado'))).body).products.length,0);
   assert.equal(JSON.parse((await h(event('sin marca'))).body).products.length,1);
+});
+
+test('PVP original, precio final distinto y coste separado también en modalidad autenticada',async()=>{
+ const csv='name;brand;PVP;precio_venta_cliente_final;precio_neto_compra;stock;published\nEUFY-CLEAN-OMNI-C28;EUFY;990;606.15;450;High;1\nSIN-PVP;EUFY;;606.15;450;High;1';
+ const h=createHandler({env,includeNetCost:true,fetchCsv:async()=>new Response(csv)});
+ const data=JSON.parse((await h(event('EUFY-CLEAN-OMNI-C28'))).body).products[0];
+ assert.equal(data.pvp,990);
+ assert.equal(data.precio_neto_compra,450);
+ assert.ok(!JSON.stringify(data).includes('606.15'));
+ assert.equal(JSON.parse((await h(event('SIN-PVP'))).body).products[0].pvp,0);
 });
