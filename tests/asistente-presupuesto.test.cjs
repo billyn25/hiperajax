@@ -167,3 +167,25 @@ test('Only exact forward references and actual camera mount accessories are offe
  assert.deepEqual(boxes(camera,[mount,reverse,guessed,sw,door,kit],'soporte asociado').map(x=>x.ref),[mount.ref]);
  assert.deepEqual(boxes({...white,related_products:''},[mount,reverse,guessed],'soporte asociado'),[]);
 });
+
+test('Movement plus glass breakage in the same part uses CombiProtect and window shorthand is DoorProtect',()=>{
+ const h=p('AJ-HUB2-4G-W','Central receptora de alarma de Ajax - Inalámbrico 868 MHz - 4G','available',{family:'Centrales'});
+ const combi=p('AJ-COMBIPROTECT-W','Detector de movimiento PIR y rotura de cristal Ajax interior');
+ const blackCombi=p('AJ-COMBIPROTECT-B','Detector de movimiento PIR y rotura de cristal Ajax interior negro','available',{pvp:90});
+ const motion=p('AJ-MOTIONPROTECT-W','Detector de movimiento PIR Ajax interior');
+ const glass=p('AJ-GLASSPROTECT-W','Detector de rotura de cristal Ajax interior');
+ const door=p('AJ-DOORPROTECT-W','Contacto magnético de apertura para puertas y ventanas Ajax');
+ const plus=p('AJ-DOORPROTECTPLUS-W','Contacto magnético de apertura para puertas y ventanas Ajax con sensor de vibración e inclinación');
+ const rows=[h,combi,blackCombi,motion,glass,door,plus];
+ const prefix='quiero una alarma con 4g y ';
+ const q=prefix+'5 sensores de movimiento con rotura cristal y 2 de ventana';
+ const refs=(text,data=rows)=>parse(text,data).map(x=>[x.choices[0]?.ref,x.qty]);
+ assert.deepEqual(refs(q),[[h.ref,1],[combi.ref,5],[door.ref,2]]);
+ assert.deepEqual(refs(q.replace('movimiento con rotura cristal','rotura de cristal y movimiento')),[[h.ref,1],[combi.ref,5],[door.ref,2]]);
+ assert.deepEqual(refs(q.replace('con rotura','sin rotura')),[[h.ref,1],[motion.ref,5],[door.ref,2]]);
+ assert.deepEqual(refs(q.replace('con rotura cristal','y 3 de rotura cristal')),[[h.ref,1],[motion.ref,5],[glass.ref,3],[door.ref,2]]);
+ assert.deepEqual(refs(q+' con vibración'),[[h.ref,1],[combi.ref,5],[plus.ref,2]]);
+ assert.deepEqual(refs(q.replace('rotura cristal','rotura cristal negros')),[[h.ref,1],[blackCombi.ref,5],[door.ref,2]]);
+ assert.equal(parse(q.replace('rotura cristal','rotura cristal de exterior'),rows)[1].choices.length,0);
+ assert.equal(parse(q,rows.filter(x=>![combi.ref,blackCombi.ref].includes(x.ref)))[1].choices.length,0);
+});

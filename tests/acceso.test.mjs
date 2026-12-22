@@ -39,9 +39,10 @@ test('Visiotech productivo no devuelve datos sin sesión y el modo privado conse
     process.env.AJAXCALC_ACCESS=raw;
     assert.equal((await productionVisio(api())).statusCode,401);
   } finally { if(prev===undefined)delete process.env.AJAXCALC_ACCESS;else process.env.AJAXCALC_ACCESS=prev; }
-  const csv='name;precio_venta_cliente_final;precio_neto_compra\nTEST-AP;319;121,59\nTEST-DUPE;100;90\nTEST-DUPE;100;93';
+  const csv='name;PVP;precio_venta_cliente_final;precio_neto_compra\nTEST-AP;319;290;121,59\nTEST-DUPE;100;95;90\nTEST-DUPE;100;95;93';
   const handler=createHandler({includeNetCost:true,originalCsvUrl:'https://www.visiotechsecurity.com/fixture',fetchCsv:async()=>new Response(csv)});
   const search=async q=>JSON.parse((await handler({...api(),body:JSON.stringify({q})})).body).products[0];
   assert.equal((await search('TEST-AP')).precio_neto_compra,121.59);
+  assert.equal((await search('TEST-AP')).pvp,319);
   assert.equal((await search('TEST-DUPE')).precio_neto_compra,undefined);
 });

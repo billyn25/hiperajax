@@ -4,13 +4,26 @@ const normalize=s=>String(s??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').
 const compact=s=>normalize(s).replace(/[^a-z0-9]/g,'');
 const words={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};
 const number='(?:\\d{1,3}|'+Object.keys(words).join('|')+')';
-const start='central|grabador|nvr\\b|camara|detector|sensor|foto\\s*detector|hub|domo|turret|bullet|motion|door|contacto|sirena|teclado|keypad|home\\s*siren|fire\\s*protect|disco|bateria|pila|switch|fuente|inyector|router|sai\\b|tarjeta|soporte|extensor|referencia';
-const boundary=new RegExp('\\s*[+;,\\n]\\s*|\\s+(?:y|con)\\s+(?=(?:'+number+'\\s+)?(?:'+start+')|'+number+'\\s+(?!(?:canales?|mpx?|megapixels?|puertos?|vatios?|mm|dias?|v|w|tb|gb|teras?|terabytes?|gigas?|gigabytes?)\\b)[a-z])');
+const start='alarmas?\\b|(?:sistemas?|equipos?)\\s+de\\s+alarma\\b|central|grabador|nvr\\b|camara|detector|sensor|foto\\s*detector|hub|domo|turret|bullet|motion|door|contacto|sirena|teclado|keypad|home\\s*siren|fire\\s*protect|disco|bateria|pila|switch|fuente|inyector|router|sai\\b|tarjeta|soporte|extensor|referencia';
+const boundary=new RegExp('\\s*[+;,\\n]\\s*|\\s+(?:y\\s+|con\\s+(?!tarjetas?\\s+(?:micro\\s*)?sd\\b))(?=(?:(?:'+number+')\\s+(?:(?:uds?\\.?|unidades?)\\s+(?:de\\s+)?)?|\\d+\\s*[x×]\\s*)?(?:'+start+')|'+number+'\\s+(?!(?:canales?|mpx?|megapixels?|puertos?|vatios?|mm|dias?|v|w|tb|gb|teras?|terabytes?|gigas?|gigabytes?|mbps|mbit/s|fps|fotogramas?)\\b)[a-z])');
 const qtyRx=new RegExp('^('+number+')\\s+');
 const data=[];
 const rankStock={available:0,low:1,unknown:2,unavailable:3};
 // Ajax colour suffixes identify the actual variant, not another colour mentioned in the description.
 const ajaxColour=p=>/^AJ-/i.test(p.ref)&&normalize(p.brand).startsWith('ajax')?/-([BW])$/i.exec(p.ref)?.[1]?.toUpperCase():undefined;
+const colourToken=/\b(?:negr[oa]s?|blanc[oa]s?)\b/g;
+const colourCode=word=>word.startsWith('negr')?'B':'W';
+function colourConstraint(term){
+ const tokens=[...term.matchAll(colourToken)].filter(m=>!/\b(?:luz|led|leds)\s+$/.test(term.slice(0,m.index)));
+ if(!tokens.length)return {};
+ if(new Set(tokens.map(m=>colourCode(m[0]))).size>1)return {ambiguous:true};
+ const m=tokens[0],value=colourCode(m[0]);
+ const before=term.slice(0,m.index).trimEnd();
+ const negative=/\b(?:no|sin|excepto|menos|que no sean?|que no (?:sea|sean) de color|sin que sean?|sin color|no de color|no en color|no en)$/.test(before);
+ if(!negative&&/\b(?:no|sin|evitar|excepto|menos|distinto|distinta)\b[^,;]{0,24}$/.test(before))return {ambiguous:true};
+ return {value,word:m[0],negative};
+}
+
 const format=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 const fmt=n=>format.format(n);
 const unitTotal=rows=>rows.reduce((s,p)=>s+Math.round(p.pvp*100)*p.qty,0)/100;
@@ -35,7 +48,10 @@ function label(p,kind){
  const item=facetas.item(p),model=/CURTAINCAM/i.test(sku)?'CurtainCam':'MotionCam';
  return model+(item.outside?' · exterior':item.inside?' · interior':'')+(/hdr/i.test(sku)?' HDR':'')+(/phod/i.test(sku)?' · foto bajo demanda':'')+colour;
  }
- if(kind==='humo'&&/^AJ-FIREPROTECT2-HS/i.test(sku))return 'FireProtect 2 · humo y calor'+(/-HSC-/i.test(sku)?' + CO':'')+colour;
+ if(kind==='humo'){
+  const f=fireFacts(p);
+  if(f)return [f.sensors.map(k=>fireNames[k]).join(' + '),{RB:'pilas reemplazables',SB:'batería sellada',AC:'red eléctrica'}[f.power]].filter(Boolean).join(' · ')+colour;
+ }
  return p.description.split(/\s+(?:-|\|)\s+/)[0].slice(0,72)||p.ref;
 }
 const facetas=globalThis.ajaxFacetas;
@@ -52,8 +68,8 @@ const detectorProfiles=[
   intent:/\b(?:curtain\w*|detector(?:es)?(?: de| tipo)? cortina)\b/,
   actual:/^(?:detector|fotodetector|sensor)\b/,proof:/\b(?:cortina|curtain\w*)\b/},
  {id:'cristal',title:'Detector de rotura de cristal',short:'Rotura de cristal',query:'detector de rotura de cristal',
-  intent:/\b(?:glass\s*protect|rotura\s+(?:de\s+)?(?:cristal|vidrio))\b/,
-  actual:/^(?:detector|sensor)\b/,proof:/\brotura\s+(?:de\s+)?(?:cristal|vidrio)\b/}
+  intent:/\bglass\s*protect\b|\brotura\s+(?:de\s+)?(?:cristal(?:es)?|vidrio(?:s)?)\b/,
+  actual:/^(?:detector|sensor)\b/,proof:/\brotura\s+(?:de\s+)?(?:cristal(?:es)?|vidrio(?:s)?)\b/}
 ];
 const genericDetector=/^(?:detector(?:es)?|sensor(?:es)?)(?:\s+(?:ajax|interior|exterior|de|negros?|blancos?|inalambricos?|cableados?))*$/;
 const detectorChoice=[...detectorProfiles.map(({short,query})=>({short,query})),{short:'Movimiento',query:'detector de movimiento'},{short:'Con foto',query:'detector con foto'},{short:'Humo',query:'detector de humo'}];
@@ -66,20 +82,137 @@ const detectorName={
 // Classify the requested equipment role before matching catalogue words.
 const alarmSystem=/^(?:(?:sistemas?|equipos?)\s+de\s+(?:seguridad\s+|intrusion\s+)?alarmas?|alarmas?|panel(?:es)?\s+de\s+(?:control|alarma|intrusion)|central(?:es)?\s+(?:receptora(?:s)?|de alarma)|hub(?:\s*2(?:\s*plus)?)?)\b/;
 const alarmKit=/^(?:kit(?:s)?|pack(?:s)?)\b.*\b(?:alarma|ajax|hub\s*2)\b/;
-const requestLead=/^(?:(?:hola|buenas(?: tardes| dias| noches)?|quiero|querria|necesito|ponme|pon|mete|dame|presupuestame|me(?:\s+puedes)?\s+presupuestas?|un presupuesto(?: para| de)?|presupuesto(?: para| de)?|para presupuestar)[,:.!?\s]+)+/;
+const requestLead=/^(?:(?:hola|buenas(?: tardes| dias| noches)?|quiero|querria|necesito|anadir|agregar|ponme|pon|mete|dame|presupuestame|me(?:\s+puedes)?\s+presupuestas?|un presupuesto(?: para| de)?|presupuesto(?: para| de)?|para presupuestar)[,:.!?\s]+)+/;
 function pastedRequest(value){
  return String(value??'').replace(/\r/g,'').split('\n').map(line=>line
   .replace(/^\s*>+\s*/,'').replace(/^\s*\[\d{1,2}:\d{2}[^\]\n]{0,40}\]\s*[^:\n]{1,60}:\s*/,'')
   .replace(/^\s*(?:[•*–-]\s+|\d{1,2}[.)]\s+)/,'')
   .replace(/^\s*(?:hola|buen[oa]s(?:\s+d[ií]as|\s+tardes|\s+noches)?)(?:\s+[\p{L}]+)?[,!:]\s*/iu,'').trim()
  ).filter(line=>line&&!/^(?:(?:gracias|muchas gracias|un saludo|saludos|hola|buenas(?: tardes| dias| noches)?)\s*[.!]*$|(?:enviado desde|mensaje reenviado|de:|para:|asunto:|fecha:|from:|subject:|tel[eé]fono:))/i.test(line))
- .map(line=>{
-   // Explicit trailing multiplication, not a bare number (which may be capacity).
-   const q=/^(.+?)\s+[x×]\s*(\d{1,2})\s*(?:ud(?:s)?\.?|unidades)?$/i.exec(line);
-   return q&&!/^\d+\s/.test(q[1])?q[2]+' '+q[1]:line;
- }).join('\n');
+ .join('\n');
 }
-function pick(text,source=data,replaceBrand=false){
+function readClauseQuantity(clause){
+ const head=normalize(clause).replace(requestLead,'').trim();
+ const issue={text:head,quantityIssue:true};
+ const leading=/^(\d+)\s*[x×]\s*(?=[\p{L}])/u.exec(head);
+ const leadingUnits=/^(\d+)\s+(?:uds?\.?|unidades?)\s+(?:de\s+)?(?=[\p{L}])/u.exec(head);
+ const trailing=/\s+([x×])\s*(\d+)(?:\s*(?:uds?\.?|unidades?))?$|\s*\(\s*([x×])\s*(\d+)\s*\)$/u.exec(head);
+ const trailingUnits=/\s+(\d+)\s*(?:uds?\.?|unidades?)$/u.exec(head);
+ const first=leading||leadingUnits, last=trailing||trailingUnits;
+ let body=head;
+ const counts=[];
+ if(first){counts.push(Number(first[1]));body=body.slice(first[0].length).trim();}
+ // Opposing markers can overlap on malformed requests; do not strip one and assume a count.
+ if(last){
+  if(first&&last.index<first[0].length)return issue;
+  counts.push(Number(last===trailing?(last[2]??last[4]):last[1]));
+  body=head.slice(first?.[0].length??0,last.index).trim();
+ }
+ const prefix=qtyRx.exec(body);
+ if((counts.length||prefix)&&prefix){
+  counts.push(words[prefix[1]]??Number(prefix[1]));
+  if(first||last)body=body.slice(prefix[0].length).trim();
+ }
+ const residual=/^\d+\s*[x×]|(?:\s|\()[x×](?:\s|[-+]?\d|$)|(?:^|\s)\d+\s*(?:uds?\.?|unidades?)(?=\s|$)/u;
+ if(residual.test(body)||/^(?:[-+]\d|\d+[.,]\d+\s*[x×])/u.test(body))return issue;
+ if(trailing&&/\s\d+(?:[.,]\d+)?\s*$/.test(body)&&!/^hub\s*2(?:\s+plus)?$/u.test(body))return issue;
+ if((first||last)&&(!body||counts.some(n=>!Number.isInteger(n)||n<1||n>99||n!==counts[0])))return issue;
+ return {text:first||last?counts[0]+' '+body:head,quantityIssue:false};
+}
+// Distinguish powered sockets from upload / total sockets. Unknown is not zero.
+function poePortCount(product){
+ const description=normalize(product?.description);
+ if(/\b(?:sin poe|no poe|sin puertos? poe|0\s+puertos? poe)\b/.test(description))return 0;
+ const count=/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\b/.exec(description);
+ return count?Number(count[1]):null;
+}
+// Gigabit on the uplink is not gigabit on the powered ports.
+function gigabitPoe(product){
+ const text=normalize(product?.description);
+ return /\b\d{1,2}\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\+?\s+(?:de\s+)?(?:10\s*\/\s*100\s*\/\s*1000(?:\s*mbps)?|gigabit|1\s*gbps)\b/.test(text);
+}
+const isPoeSwitch=p=>/^(?:switch|conmutador)\b/.test(normalize(p?.description))&&poePortCount(p)!==0&&/\bpoe\b/.test(normalize(p?.description));
+
+const fireTerms={humo:/\b(?:humo|smoke)\b/,calor:/\b(?:calor|temperatura|heat|termovelocimetric\w*)\b/,co:/\b(?:co|monoxido(?: de carbono)?)\b/};
+const fireNames={humo:'humo',calor:'calor',co:'CO'};
+const fireSensors=text=>Object.keys(fireTerms).filter(key=>fireTerms[key].test(text));
+const firePower=text=>[
+ [/\b(?:reemplazables?|intercambiables?|cambiables?|recambiables?|sustituibles?|rb)\b/,'RB'],
+ [/\b(?:selladas?|integradas?|no (?:reemplazables?|cambiables?)|sb)\b/,'SB'],
+ [/\b(?:(?:110\s*(?:~|[-–])\s*)?(?:230|240)\s*v|red electrica|corriente alterna|ac)\b/,'AC']
+].filter(([rx,k])=>rx.test(k==='RB'?text.replace(/\bno (?:reemplazables?|cambiables?)\b/g,''):text)).map(([,k])=>k);
+const fireIntent=t=>/\bfire\s*protect\w*\b|\bhumo\b/.test(t)||(/\b(?:detector\w*|sensor\w*)\b/.test(t)&&(/\b(?:calor|termovelocimetric\w*|co|monoxido)\b/.test(t)||/\b(?:incendio|fuego)\b/.test(t)));
+function fireFacts(p){
+ const d=normalize(p.description);
+ const v=/^AJ-FIREPROTECT2-(HSC|HS|HC|H|C|CO)-(RB|SB|AC)-[BW]$/i.exec(p.ref);
+ if(!/^detector\b/.test(d))return null;
+ const fields=d.split(/\s+[-|·]\s+/);
+ const head=fields[0]+(fields[1]?.startsWith('sensor de temperatura')?' '+fields[1]:'');
+ const sensors=fireSensors(head);
+ const power=firePower(fields.slice(0,3).join(' '));
+ if(v){
+  const [model,feed]=v.slice(1).map(s=>s.toUpperCase());
+  if(sensors.length!==model.replace('CO','C').length||sensors.some(s=>!model.includes({humo:'S',calor:'H',co:'C'}[s]))||power.length!==1||power[0]!==feed)return null;
+  return {sensors,power:feed,v2:true};
+ }
+ return /^AJ-FIREPROTECT(?:PLUS)?-[BW]$/i.test(p.ref)&&sensors.length?{sensors,power:power.length===1?power[0]:'',v2:false}:null;
+}
+function fireRequest(term){
+ const normalized=term.replace(/\bno (?:cambiables?|reemplazables?)\b/g,'selladas');
+ const fields=normalized.split(/\b(?:sin|no(?: quiero| lleva| hace falta)?|excepto|ni)\s+/);
+ const wanted=fireSensors(fields[0]);
+ const excluded=fireSensors(fields.slice(1).join(' '));
+ const only=/\b(?:solo|solamente|unicamente)\b/.test(fields[0]);
+ const power=firePower(normalized);
+ const unhandled=fields.slice(1).some(x=>/^(?:pilas?|baterias?|alimentacion|red|corriente|co2|gas)\b/.test(x))||
+  /\b(?:interconect\w*|autonom\w*|sin central|sin hub|app|notific\w*|wifi|caravana|garaje|cocina|no solo|no solamente)\b/.test(term);
+ const conflict=wanted.some(x=>excluded.includes(x))||power.length>1;
+ return {wanted,excluded,only,power:power[0],v2:/\bfire\s*protect\s*2\b/.test(term),unhandled,conflict};
+}
+function lookupRequest(value){
+ const normalized=normalize(value);
+ const guard=/\b(?:no (?:lo |los |la |las )?(?:anadas?|metas?|agregues?)|sin (?:anadir|agregar|meter)(?:lo|la|los|las)?)\b(?:\s+(?:(?:al|en el) presupuesto|nada))?[.!?]*$/;
+ const lead=/^(?:(?:hola|buenas)\s*[,!.]?\s*)?(?:busca(?:me)?|encuentra(?:me)?|muestra(?:me)?|ense[nñ]a(?:me)?|que (?:referencia|modelo) (?:tienes|hay))\b[\s:,-]*/;
+ const mixed=/\b(?:y|luego|despues)\s+(?:anade|mete|agrega|presupuesta)\b/;
+ if(!lead.test(normalized)&&!guard.test(normalized))return null;
+ if(mixed.test(normalized)&&!guard.test(normalized))return '';
+ return normalized.replace(lead,'').replace(guard,'').replace(/[;, ]+$/,'').trim();
+}
+const basicAlarmTerm=/^alarma (?:basica(?: ajax)?|ajax basica)$/;
+const hubBasicRef=/^AJ-HUB-[BW]$/i;
+const hubPhotoRef=/^AJ-HUB2(?:-(?:2G|4G))?-[BW]$/i;
+const sdToken=/\b(?:micro\s*sd|sd)\b/;
+const sdNegated=/\b(?:sin|no (?:admite|soporta|tiene)|no (?:dispone|compatible)(?: de| con)?)\s+(?:(?:ranura|slot|tarjeta|grabacion|almacenamiento)(?: (?:de|para|en))?\s+)?(?:micro\s*sd|sd)\b/;
+const documentedSd=/\b(?:ranura|slot|admite|soporta|grabacion|almacenamiento)\b[^|;.]{0,34}\b(?:micro\s*sd|sd)\b/;
+const cameraColour=(d,colour)=>{
+ const token=colour.startsWith('blanc')?'blanc[oa]s?':'negr[oa]s?';
+ return new RegExp('\\bcolor(?: de carcasa)?\\s*[:\\-]?\\s*'+token+'\\b|\\bcarcasa\\s+'+token+'\\b|(?:^|[-|·])\\s*'+token+'\\s*(?=$|[-|·])').test(d);
+};
+const supportsSd=p=>{
+ const d=normalize(p.description);
+ return !sdNegated.test(d)&&(documentedSd.test(d)||/^AJ-BULLETCAM-5-0400-W$/i.test(p.ref)&&normalize(p.brand)==='ajax');
+};
+// Match capabilities within one requested part; never combine independently quantified parts.
+const movementFeature=/\b(?:movimiento|volumetricos?|pir)\b/;
+const glassFeature=/\brotura\s+(?:de\s+)?(?:cristal(?:es)?|vidrio(?:s)?)\b/;
+const noMovement=/\b(?:sin|no(?: quiero| necesito)?|excepto)\s+(?:(?:sensor|detector|deteccion)\s+de\s+)?(?:movimiento|volumetricos?|pir)\b/;
+const noGlass=/\b(?:sin|no(?: quiero| necesito)?|excepto)\s+(?:(?:sensor|detector|deteccion)\s+de\s+)?rotura\s+(?:de\s+)?(?:cristal(?:es)?|vidrio(?:s)?)\b/;
+const explicitCombi=/\bcombi\s*protect\b/;
+const combiFeatures=t=>movementFeature.test(t)&&glassFeature.test(t);
+const combiWanted=t=>explicitCombi.test(t)||combiFeatures(t)&&!noMovement.test(t)&&!noGlass.test(t);
+const combiConflict=t=>/\b(?:exterior(?:es)?|outdoor|cablead\w*|fibra)\b/.test(t)
+ || explicitCombi.test(t)&&(noMovement.test(t)||noGlass.test(t))
+ || /\b(?:o|u)\b/.test(t)&&combiFeatures(t);
+const vibrationWord=/\b(?:vibracion(?:es)?|impacto(?:s)?|golpes?)\b/;
+const supportsVibration=p=>{
+ const d=normalize(p.description);
+ return !/\b(?:sin|no (?:detecta|admite|tiene))\s+(?:(?:sensor|deteccion) de )?(?:vibracion(?:es)?|impacto(?:s)?|golpes?)\b/.test(d)
+  &&(vibrationWord.test(d)||/^AJ-DOORPROTECTPLUS-[BW]$/i.test(p.ref)&&normalize(p.brand)==='ajax');
+};
+const photoRefusal=()=>/\b(?:(?:pero )?(?:sin|no quiero|no necesito)\s+(?:phod|(?:fotos?|imagenes?)\s+(?:(?:bajo|a) demanda|a peticion))|(?:solo|unicamente)\s+(?:fotos?\s+)?(?:cuando|si)\s+(?:salta|salte|se dispare|se dispara)\s+la alarma)\b/g;
+const photoMarked=term=>Boolean(facetas?.request(term)?.photo||/\b(?:detectores?|sensores?)\s+(?:de\s+)?(?:interior(?:es)?|exterior(?:es)?|fuera|dentro)\s+(?:con|de)\s+(?:fotos?|imagenes?|camara)\b/.test(term));
+const photoAccess=term=>photoRefusal().test(term);
+function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  const q=normalize(text).replace(requestLead,'').replace(/\s+(?:etc\.?|y demas)$/,'').trim();
  const m=qtyRx.exec(q),qty=m?(words[m[1]]??Number(m[1])):1;
  const term=(m?q.slice(m[0].length):q).replace(/^(?:referencia|ref\.?|codigo)\s+/,'').replace(/[.!?]+$/,'');
@@ -91,14 +224,23 @@ function pick(text,source=data,replaceBrand=false){
  const brand=replaceBrand?'':/\b(ajax|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.exec(term)?.[1]??'';
  const required=/\b(4g|2g|phod|co|fibra|hdr)\b/.exec(term)?.[1];
  const demand=facetas?.request(term);
- if(demand?.photo&&!demand.noDemand&&!demand.noCamera&&/\b(?:(?:bajo|a)\s+demanda|a\s+peticion)\b/.test(term))demand.demand=true;
+ const noOnDemand=photoAccess(term);
+ if(demand&&!demand.noCamera&&photoMarked(term)){
+  demand.photo=true;
+  const positive=/\b(?:phod|(?:bajo|a) demanda|a peticion)\b/.test(term.replace(photoRefusal(),' '));
+  if(noOnDemand&&positive)return {kind:'foto-pendiente',title:'Fotos del detector',term,qty,choices:[],pending:'Confirma si quieres fotos a petición o solo al saltar la alarma.'};
+  if(noOnDemand){demand.noDemand=true;demand.demand=false;}
+  else if(positive&&!demand.noDemand)demand.demand=true;
+ }
  const storage=facetas?.storage(term);
  const profile=detectorProfiles.find(p=>p.intent.test(term));
- const colour=/\b(negro|negra|blanco|blanca)s?\b/.exec(term)?.[1];
+ const colour=colourConstraint(term);
+ if(colour.ambiguous)return {title:'Color por confirmar',qty,kind:'color-pendiente',term,choices:[],pending:'Confirma el color de esta partida.'};
  const sku=source.find(p=>compact(p.ref)===key);
- let kind='general',title=term,candidates=[],pending='',approximate=false,domoAlternatives=false;
+ let kind='general',title=term,candidates=[],pending='',approximate=false,domoAlternatives=false,either=false,fire=null;
  const wantsKit=alarmKit.test(term);
  const cellularAlarm=alarmSystem.test(term)&&/\b(?:4g|2g)\b/.test(term);
+ const basicAlarm=basicAlarmTerm.test(term);
  const asAlarmBase=(brand==='ajax'||cellularAlarm)&&alarmSystem.test(term)&&!wantsKit;
  const explicitHub=/\bhub\s*2\b|\bhub\s*plus\b/.test(term);
  const desc=p=>normalize(p.description+' '+p.family);
@@ -126,7 +268,14 @@ function pick(text,source=data,replaceBrand=false){
  else if(nvr){
   kind='grabador';title='Grabador'+(channels?' de '+channels+' canales':'')+(brand?' · '+brand.toUpperCase():'');
   if(!channels)pending='¿De cuántos canales?';
-  else candidates=source.filter(p=>isProduct(p)&&/^AJ-NVR\d|^DS-7\d|NVR/i.test(p.ref)&&/^grabador nvr\b/i.test(normalize(p.description))&&new RegExp('(?:^|[^0-9])'+channels+'\\s*(?:canales?|ch)\\b').test(normalize(p.description).slice(0,65))&&(!/\bpoe\b/.test(term)||/puertos poe/.test(desc(p))));
+  else candidates=source.filter(p=>isProduct(p)&&/^AJ-NVR\d|^DS-7\d|NVR/i.test(p.ref)&&/^grabador nvr\b/i.test(normalize(p.description))&&new RegExp('(?:^|[^0-9])'+channels+'\\s*(?:canales?|ch)\\b').test(normalize(p.description).slice(0,65))&&(!/\bpoe\b/.test(term)||(/\bsin (?:puertos? )?poe\b/.test(term)?poePortCount(p)===0:poePortCount(p)>0)));
+ }
+ else if(/^switch\b/.test(term)&&/\bpoe\b/.test(term)){
+  kind='switch-poe';title='Switch PoE';
+  const ports=/\b(\d{1,2})\s+puertos?\b/.exec(term)?.[1];
+  const giga=/\b(?:giga|gigabit|gigabit ethernet|1\s*gbps|1000\s*mbps)\b/.test(term);
+  candidates=source.filter(p=>isProduct(p)&&isPoeSwitch(p)&&(!ports||poePortCount(p)===Number(ports))&&(!giga||gigabitPoe(p)));
+  if(!candidates.length)pending='No hay un switch con los puertos PoE'+(giga?' gigabit':'')+' pedidos confirmados en el catálogo.';
  }
  else if(storage?.disk){
   kind='disco';title='Disco'+(storage.capacity?' de '+facetas.storageText(storage.capacity):'');
@@ -136,6 +285,11 @@ function pick(text,source=data,replaceBrand=false){
    const disk=facetas.diskItem(p);
    return disk.type&&disk.capacity===storage.capacity&&(!storage.ssd||disk.type==='ssd')&&(!storage.hdd||disk.type==='hdd')&&disk.refurbished===storage.refurbished;
   });
+ }
+ else if(basicAlarm){
+  kind='central';title=basicNeedsPhoto?'Central de alarma · compatible con foto bajo demanda':'Central de alarma básica';
+  candidates=source.filter(p=>isProduct(p)&&normalize(p.brand)==='ajax'&&isCentral(p)&&(basicNeedsPhoto?hubPhotoRef:hubBasicRef).test(p.ref));
+  pending=basicNeedsPhoto?'No encontré un Hub 2 compatible disponible en el catálogo filtrado.':'No encontré el Hub básico disponible en el catálogo filtrado.';
  }
  else if(asAlarmBase||/^(?:central(?:es)?|hub(?:\s*2(?:\s*plus)?)?|hubplus)\b/.test(term)){
   kind='central';const h2=/\bhub\s*2\b/.test(term);const plus=/\bplus\b/.test(term);title=h2?'Central Hub 2'+(plus?' Plus':''):('Central de alarma'+(brand==='ajax'?' Ajax':''));
@@ -165,20 +319,33 @@ function pick(text,source=data,replaceBrand=false){
   if(/\bmotion\s*cam(?:outdoor)?\b/.test(term))candidates=candidates.filter(p=>/MOTIONCAM/i.test(p.ref));
   if(demand?.curtain)candidates=candidates.filter(p=>facetas?.item(p).curtain);
  }
- else if(/\b(?:detector(?:es)?|sensor(?:es)?)\s+de\s+movimiento\b|\bmotion\s*protect\b|\bdetector(?:es)? pir\b/.test(term)||/\b(?:detectores?|sensores?)\s+(?:de\s+)?(?:interior|exterior)(?:es)?\b/.test(term)){
+ else if(combiWanted(term)){
+  kind='combi-alarma';title='Detector de movimiento y rotura de cristal';
+  candidates=combiConflict(term)?[]:source.filter(p=>isProduct(p)&&/^AJ-COMBIPROTECT-[BW]$/i.test(p.ref)&&normalize(p.brand)==='ajax');
+  pending=combiConflict(term)?'Confirma las funciones y el tipo de instalación: CombiProtect es un detector combinado de interior e inalámbrico.':'No encontré un detector combinado de movimiento y rotura de cristal en el catálogo filtrado.';
+ }
+ else if(!noMovement.test(term)&&(/\b(?:detector(?:es)?|sensor(?:es)?)\s+de\s+movimiento\b|\bmotion\s*protect\b|\bdetector(?:es)? pir\b/.test(term)||/\b(?:detectores?|sensores?)\s+(?:de\s+)?(?:interior|exterior)(?:es)?\b/.test(term)||movementFeature.test(term)&&noGlass.test(term))){
   kind='movimiento';title='Detector de movimiento';
   const exterior=/\b(?:exterior|outdoor)\b/.test(term), interior=/\binterior\b/.test(term), plus=/\bplus\b/.test(term);
   candidates=source.filter(p=>isProduct(p)&&/^AJ-(?:MOTIONPROTECT(?:PLUS)?|OUTDOORPROTECT)-[BW]$/i.test(p.ref)&&(!exterior||/^AJ-OUTDOORPROTECT/.test(p.ref))&&(!interior||!/^AJ-OUTDOORPROTECT/.test(p.ref))&&(!plus||/PLUS-/.test(p.ref)));
  }
  else if(profile){
   kind=profile.id;title=profile.title;
-  const plus=/\bplus\b|\bdoorprotectplus\b|\b(?:impacto|inclinacion)\b/.test(term);
+  const vibration=profile.id==='apertura'&&vibrationWord.test(term);
+  if(profile.id==='apertura'){
+   if(/\bventanas?\b/.test(term))title='Detector de ventana'+(vibration?' con vibración':'');
+   else if(/\bpuertas?\b/.test(term))title='Detector de puerta'+(vibration?' con vibración':'');
+   if(vibration)pending='No encontré un detector de apertura con vibración verificada en el catálogo filtrado.';
+  }
+  const plus=/\bplus\b|\bdoorprotectplus\b|\binclinacion\b/.test(term);
   const external=/\b(?:exterior|outdoor)\b/.test(term),inside=/\binterior\b/.test(term);
   const wireless=/\b(?:inalambric\w*|jeweller)\b/.test(term),wired=!wireless&&/\b(?:cablead\w*|fibra)\b/.test(term);
   candidates=source.filter(p=>{
    if(!isProduct(p))return false;
    const d=normalize(p.description),body=normalize(d+' '+p.ref+' '+p.family);
    if(!profile.actual.test(d)||(profile.proof&&!profile.proof.test(body)))return false;
+   if(profile.id==='cristal'&&(/\bglass\s*protect\b/.test(term)? !/GLASSPROTECT/i.test(p.ref):/\bcombi\s*protect\b|combiprotect|\b(?:movimiento|pir)\b/.test(body)))return false;
+   if(vibration&&!supportsVibration(p))return false;
    if(plus&&profile.id==='apertura'&&!/\b(?:impacto|inclinacion)\b|doorprotectplus/.test(body))return false;
    if(external&&!/\b(?:exterior|outdoor)\b/.test(body)||inside&&/\b(?:exterior|outdoor)\b/.test(body)&&!/\binterior\b/.test(d))return false;
    if(wireless&&!/\b(?:inalambric\w*|jeweller)\b/.test(body)||wired&&!/\b(?:fibra|cableado)\b/.test(d.split(/\s+-\s+/).slice(0,3).join(' ')))return false;
@@ -188,26 +355,70 @@ function pick(text,source=data,replaceBrand=false){
  else if(genericDetector.test(term)){
   kind='detector-ambiguo';title='Detector';pending='¿Qué quieres detectar?';
  }
- else if(/\bhumo\b|\bfire\s*protect/.test(term)){
-  kind='humo';title='Detector de humo';
-  candidates=source.filter(p=>isProduct(p)&&/^AJ-FIREPROTECT/.test(p.ref)&&/detector de humo/.test(normalize(p.description))&&(!required||required!=='co'||/\bco\b/.test(normalize(p.description))));
+ else if(fireIntent(term)){
+  kind='humo';
+  fire=fireRequest(term);
+  title=fire.wanted.length?'Detector de '+fire.wanted.map(k=>fireNames[k]).join(' + '):'Detector de incendios';
+  if(fire.conflict||fire.unhandled||/\b(?:co2|dioxido de carbono|gas combustible)\b/.test(term))pending='Confirma qué debe detectar y cómo debe funcionar.';
+  else if(!fire.wanted.length&&!fire.v2)pending='¿Debe detectar humo, calor o monóxido de carbono?';
+  else {
+   candidates=source.filter(p=>{
+    if(!isProduct(p))return false;
+    const f=fireFacts(p);
+    return f&&(!fire.v2||f.v2)&&(!fire.power||f.power===fire.power)&&fire.wanted.every(k=>f.sensors.includes(k))&&
+      (!fire.excluded.length||f.v2)&&fire.excluded.every(k=>!f.sensors.includes(k))&&
+      (!fire.only||f.v2&&f.sensors.length===fire.wanted.length);
+   });
+   pending='No hay una variante verificada en el catálogo filtrado que cumpla lo pedido.';
+  }
+ }
+ else if(/^camaras?\s+(?:para\s+)?(?:fuera|dentro|exterior(?:es)?|interior(?:es)?)$/.test(term)){
+  kind='camara';title='Cámara · '+(/\b(?:fuera|exterior(?:es)?)\b/.test(term)?'exterior':'interior');
+  pending='¿Qué cámara necesitas en este grupo? Indica el tipo o la referencia.';
  }
  else if(/\b(?:domos?|domecam|turret|turretcam|bullets?|bulletcam)\b/.test(term)){
   kind='camara';
   const group=/\b(?:turrets?|turretcam)\b/.test(term)&&!/\bsin\s+turrets?\b/.test(term)?'TURRETCAM':/\b(?:domos?|domecam)\b/.test(term)?'DOMECAM':'BULLETCAM';
+  either=/\bbullets? o domos?\b|\bdomos? o bullets?\b/.test(term);
+  const remote=/\bzoom (?:optico )?(?:motorizado|remoto|desde (?:el |la )?(?:movil|app))\b/.test(term);
+  const optical=remote||/\b(?:varifocal(?:es)?|zoom optico|zoom de verdad)\b/.test(term);
   domoAlternatives=group==='DOMECAM'&&/\bdomos?\b/.test(term)&&!/\b(?:domecam|cupula)\b|\bsin\s+turrets?\b/.test(term);
   title='Cámara '+(group==='DOMECAM'?(domoAlternatives?'domo o turret':'domo'):group==='TURRETCAM'?'turret':'bullet');
+  if(either)title='Cámara bullet o domo';
+  if(optical){title+=' · '+(remote?'zoom motorizado':'varifocal');pending='No hay una coincidencia verificada con la óptica pedida.';}
   const mp=/\b(\d{1,2})\s*(?:mpx?|megap[ií]xeles?|megapixels?|megas?)\b/.exec(term)?.[1];
+  const sdRequested=sdToken.test(term)&&!sdNegated.test(term);
+  if(sdRequested){
+   title+=' · microSD';
+   pending='No encontré una cámara con esos requisitos y ranura microSD verificada.';
+  }
+  const noSd=sdToken.test(term)&&sdNegated.test(term)&&!/\bsin tarjetas?\s+(?:micro\s*)?sd\b/.test(term);
   candidates=source.filter(p=>{
    if(!isProduct(p))return false;
+   const d=normalize(p.description);
    const type=/^AJ-(DOMECAM|TURRETCAM|BULLETCAM)-/i.exec(p.ref)?.[1]?.toUpperCase();
-   if(type!==group&&!(domoAlternatives&&type==='TURRETCAM'))return false;
-   return !mp||new RegExp('^AJ-'+type+'-(?:MINI-)?'+mp+'(?:-|$)','i').test(p.ref);
+   const isRequestedType=type===group||(domoAlternatives&&type==='TURRETCAM');
+   const genericBullet=sdRequested&&group==='BULLETCAM'&&!type&&/^camara(?:s)?\b[^.;|]{0,55}\bbullet\b/.test(d);
+   const describedType=/^camara(?:s)?\b[^.;|]{0,42}?\b(bullet|domo|dome|turret)\b/.exec(d)?.[1];
+   const form=type||(describedType==='dome'||describedType==='domo'?'DOMECAM':describedType?.toUpperCase()+'CAM');
+   const alternate=either&&(form==='DOMECAM'||form==='BULLETCAM');
+   if(!(either?alternate:isRequestedType||genericBullet||(optical&&form===group)))return false;
+   if(optical&&!/\b(?:varifocal(?:es)?|zoom optico)\b/.test(d))return false;
+   if(remote&&!/\b(?:varifocal(?:es)? motorizad[ao]|zoom (?:optico )?(?:motorizado|remoto))\b/.test(d))return false;
+   const outside=/\b(?:fuera|exterior(?:es)?|outdoor)\b/.test(term),inside=/\b(?:dentro|interior(?:es)?|indoor)\b/.test(term);
+   const area=d.split(/\s+-\s+/).slice(0,8).join(' ');
+   if(outside&&(!/\b(?:exterior(?:es)?|outdoor)\b/.test(area)||/\b(?:solo interior|no apta para exterior)\b/.test(area)))return false;
+   if(inside&&(!/\b(?:interior(?:es)?|indoor)\b/.test(area)||/\b(?:solo exterior|no apta para interior)\b/.test(area)))return false;
+   if(sdRequested&&!supportsSd(p)||noSd&&!sdNegated.test(d))return false;
+   if(genericBullet&&colour.value&&!colour.negative&&!cameraColour(d,colour.word))return false;
+   if(!mp)return true;
+   return type?new RegExp('^AJ-'+type+'-(?:MINI-)?'+mp+'(?:-|$)','i').test(p.ref)
+    :new RegExp('(?:^|[^0-9.,])'+mp+'\\s*(?:mpx?|megapixels?|megapixeles?)\\b').test(d);
   });
 
  }else{
   const ignore=new Set(['de','del','la','el','los','las','para','con','un','una','ajax','equipo','material','por','favor']);
-  const terms=normalize(term).split(/[^a-z0-9]+/).filter(t=>t.length>=2&&!ignore.has(t)).map(t=>t.length>4?t.replace(/s$/,''):t);
+  const terms=normalize(colour.negative?term.replace(/\b(?:sin que sean?|que no sean?|no|sin|excepto|menos)\s+(?:negr[oa]s?|blanc[oa]s?)\b/g,''):term).split(/[^a-z0-9]+/).filter(t=>t.length>=2&&!ignore.has(t)).map(t=>t.length>4?t.replace(/s$/,''):t);
   if(terms.length)candidates=source.filter(p=>isProduct(p)&&terms.every(t=>desc(p).includes(t)||compact(p.ref).includes(t)));
  }
  const lensRequest=/\b(\d+(?:[.,]\d+)?)\s*mm\b/.exec(term)?.[1];
@@ -217,19 +428,26 @@ function pick(text,source=data,replaceBrand=false){
   return lens&&Number(lens.replace(',','.'))===wanted;
  });
  if(brand)candidates=candidates.filter(p=>normalize(p.brand).includes(brand));
- if(colour){
-  const wanted=/negr/.test(colour)?'B':'W';
+ if(colour.value){
+  const wanted=colour.value;
   const suffix=new RegExp('-'+wanted+'$','i');
-  candidates=candidates.filter(p=>ajaxColour(p)?ajaxColour(p)===wanted:suffix.test(p.ref)||normalize(p.description).includes(colour));
+  candidates=candidates.filter(p=>{
+   const actual=ajaxColour(p)||/\bcolor\s*[:=]?\s*(negr[oa]|blanc[oa])\b/.exec(normalize(p.description))?.[1];
+   const evidence=actual&&(/^[BW]$/.test(actual)?actual:colourCode(actual));
+   if(!evidence&&!colour.negative&&kind==='camara'&&sdToken.test(term))return cameraColour(normalize(p.description),colour.word);
+   if(colour.negative)return Boolean(evidence&&(evidence!==wanted));
+   return evidence?evidence===wanted:suffix.test(p.ref)||normalize(p.description).includes(colour.word);
+  });
+  if(!candidates.length&&colour.negative)pending='No hay una referencia con color verificado que cumpla lo pedido.';
  }
  if(required&&kind!=='humo'&&!(kind==='foto'&&required==='phod'))candidates=candidates.filter(p=>required==='2g'?!/-4g-/i.test(p.ref)&&/gprs/i.test(p.description):normalize(p.ref+' '+p.description).includes(required));
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
- if(kind==='central'&&cellularAlarm&&!/\b(?:autonom\w*|sin (?:luz|corriente|electricidad)|battery hub|bateria)\b/.test(term))candidates=candidates.filter(p=>!/^AJ-HUBBP(?:-|$)/i.test(p.ref));
- const typedExtra=p=>kind==='central'&&asAlarmBase&&!explicitHub&&!/^AJ-HUB2-/i.test(p.ref)?1:kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
+ if(kind==='central'&&cellularAlarm&&!/\b(?:autonom\w*|sin (?:luz|corriente|electricidad)|battery hub|(?<!sin )bateria)\b/.test(term))candidates=candidates.filter(p=>!/^AJ-HUBBP(?:-|$)/i.test(p.ref));
+ const typedExtra=p=>fire&&fire.wanted.length?fireFacts(p).sensors.length-fire.wanted.length:kind==='central'&&asAlarmBase&&!explicitHub&&!/^AJ-HUB2-/i.test(p.ref)?1:kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
  const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
  const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||(kind==='foto'&&!demand?.outside?Number(Boolean(facetas?.item(a).outside))-Number(Boolean(facetas?.item(b).outside)):0)||(kind==='foto'&&!demand?.demand?Number(Boolean(facetas?.item(a).demand))-Number(Boolean(facetas?.item(b).demand)):0)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
  // Prefer white within the same model and availability, without changing the model recommendation.
- if(!colour&&kind!=='referencia'){
+ if(!colour.value&&kind!=='referencia'){
   const positions=new Map(all.map((p,i)=>[p.ref.toUpperCase(),i]));
   for(let i=0;i<all.length;i++){
    const black=all[i];
@@ -244,52 +462,199 @@ function pick(text,source=data,replaceBrand=false){
   }
  }
  const choices=domoAlternatives?[...all.filter(p=>typeRank(p)===0).slice(0,8),...all.filter(p=>typeRank(p)===1).slice(0,4)]:all.slice(0,12);
- return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:(asAlarmBase&&kind==='central')||/^(?:sirena|teclado)-alarma$/.test(kind)||Boolean(profile)||kind==='referencia'||kind==='camara'||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
+ return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:kind==='camara'&&sdToken.test(term)&&!sdNegated.test(term)?'Admite microSD · tarjeta no añadida':label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:((asAlarmBase||basicAlarm)&&kind==='central')||/^(?:sirena|teclado)-alarma$/.test(kind)||Boolean(profile)||kind==='referencia'||(kind==='camara'&&!either)||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='combi-alarma'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
 }
 function interpret(text,source=data){
  const matcher=globalThis.ajaxCoincidencias?.build(source);
  return matcher?.interpret(text)??{text,changes:[]};
 }
+function sirenAlternatives(clause,source){
+ const explicit=new RegExp('^(?:('+number+')\\s+)?sirenas?(?: de)? (interior|exterior) o (?:('+number+')\\s+)?(?:sirenas?\\s+)?(?:de\\s+)?(interior|exterior)(?:\\s+(ajax|hikvision|safire|dahua|uniview))?$').exec(clause);
+ if(!explicit||explicit[2]===explicit[4])return null;
+ const alternatives=[[explicit[1],explicit[2]],[explicit[3]??explicit[1],explicit[4]]].map(([amount,location])=>{
+  const count=amount?(words[amount]??Number(amount)):1;
+  const brand=explicit[5]?' '+explicit[5]:'';
+  const part=pick(count+' sirena de '+location+brand,source);
+  part.title='Sirena de '+location;
+  return part;
+ });
+ return {title:'Sirena: interior o exterior',kind:'sirena-alternativas',term:clause,qty:1,choices:[],alternatives};
+}
+// Retention belongs to the design, not to the list of items and quantities.
+const rateNumber=String.raw`\d{1,4}(?:[.,]\d{1,3})?`;
+const rateUnits=String.raw`(?:mbps|mbit\s*\/\s*s|fps|fotogramas?\s+por\s+segundo)`;
+const detachedRate=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*(?:(?:al menos|minimo(?: de)?|mas de|hasta)\s+)?`+rateNumber+String.raw`\s*`+rateUnits+String.raw`\b`);
+const detachedResolution=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*`+rateNumber+String.raw`\s*(?:mpx?|megapixels?|k)(?:\s+de\s+resolucion)?$`);
+const inboundRequest=()=>new RegExp(String.raw`(?:(al menos|minimo(?: de)?|mas de|hasta)\s+)?(`+rateNumber+String.raw`)\s*(?:mbps|mbit\s*\/\s*s)\s+(?:de\s+)?(?:entrada|entrantes?|de ancho de banda entrante)\b`,'g');
+const retentionPattern=()=>/\b(?:(?:(?:para\s+)?grabar\s+(?:durante\s+)?|(?:guardar|conservar)\s+)(\d{1,3})\s+dias?(?:\s+(?:seguidos|continuos|ininterrumpidos))?|(\d{1,3})\s+dias?\s+de\s+(?:grabacion|retencion|archivo)(?:\s+(?:continua|continuo|por eventos?))?)\b/g;
 function parse(text,source=data,correct=true){
  const cleaned=pastedRequest(text);
  let corrected=normalize(String(correct?interpret(cleaned,source).text:cleaned).replace(/\n/g,' ; '));
+ // Correct only these words at a product boundary, not text inside a reference.
+ corrected=corrected.replace(/\bconm(?=\s+\d{1,3}\s+camaras?\b)/g,'con')
+  .replace(/\b(detector(?:es)?|sensor(?:es)?)\s+que\s+(?:haga(?:n)?|saque(?:n)?|tome(?:n)?)\s+fotos?\s+(?:cuando (?:yo )?(?:quiera|se lo pida)|si (?:se lo|lo) pido)\b/g,'$1 con foto bajo demanda')
+  .replace(/\by\s+otr[ao]s?\s+(?=(?:un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d{1,2})\s+(?:camaras?|(?:para\s+)?(?:dentro|fuera))\b)/g,'y ')
+  .replace(/(^|\s|[+;,])swith(?=\s+(?:de\s+\d{1,2}\s+puertos?\s+)?poe\b)/g,'$1switch');
+ corrected=corrected.replace(/\bsirenamde\b/g,'sirena de').replace(/\bimteriro\b/g,'interior')
+  .replace(/(\bsirenas?(?: de)? (?:exterior|interior)\s+y\s+(?:una?|1)\s+)(de\s+(?:exterior|interior)\b)/g,'$1sirena $2');
  // "Alarma Ajax con central Hub 2" specifies the main product, not two.
  corrected=corrected.replace(/\b(?:(?:sistema|equipo) de )?alarma(?: de)? ajax\s+con\s+(?:(?:una?|1)\s+)?((?:central(?: de alarma)?\s+)?hub\s*2(?:\s*plus)?)(?![a-z0-9])/g,'$1 Ajax');
- const accessory=/(?:^|\b(?:y|con)\s+|[;+,]\s*)(?:(sus?|las?|los?)\s+)?(cajas?|soportes?)(?:\s+de\s+(conexion(?:es)?|pared|poste|techo))?(?:\s+(compatibles?))?(?:\s+(?:(?:de|para|con)\s+(?:las?\s+)?(camaras?|ellas?)))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$))/g;
+ const corrections=[];
+ corrected=corrected.replace(new RegExp('(?:[.;]|^)(?:[ \\t]*(?:ah|oye)[, ]+)?[ \\t]*(?:y\\s+)?al final\\s+(fuera|dentro)\\s+solo\\s+('+number+')(?:\\s*,?\\s+con (?:su|sus) caj(?:a|ita)s?)?(?=\\s*(?:[.;]|$))','g'),(whole,zone,amount)=>{
+  corrections.push({zone,amount:words[amount]??Number(amount),box:/\bcaj(?:a|ita)s?\b/.test(whole)});
+  return '; ';
+ });
+ const accessory=/(?:^|\b(?:y|con)\s+|[;+,]\s*)(?:(sus?|las?|los?)\s+)?(cajas?|cajitas?|soportes?)(?:\s+de\s+(conexion(?:es)?|pared|poste|techo))?(?:\s+(compatibles?))?(?:\s+(?:(?:de|para|con)\s+(?:las?\s+)?(camaras?|ellas?)))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$))/g;
  corrected=corrected.replace(accessory,(whole,article,name,mount,compatible,camera)=>{
   if(!camera&&!article&&!mount&&!compatible)return whole;
-  const type=name.startsWith('caja')||mount?.startsWith('conexion')?'caja asociada':'soporte'+(mount?' de '+mount:'')+' asociado';
-  return '; '+type;
+  const inline=/^con\s/.test(whole)&&Boolean(article&&/^sus?$/.test(article));
+  const type=name.startsWith('caj')||mount?.startsWith('conexion')?'caja asociada':'soporte'+(mount?' de '+mount:'')+' asociado';
+  return '; '+type+(inline?' para la partida anterior':'');
  });
- const chunks=corrected.replace(/(\d),(\d)(?=\s*(?:tb|gb|teras?|gigas?)\b)/gi,'$1.$2').replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).map(s=>s.trim()).filter(s=>s&&!/^(?:gracias|muchas gracias|por favor|un saludo|saludos)[.!]*$/.test(s));
- // In an Ajax alarm request, "foto sensores" describes the later detector line,
- // not the type of the hub and not a photocell. Do not touch unrelated parts.
- let ajaxAlarm=false, alarmContext=false;
- const result=chunks.slice(0,10).map(clause=>{
-  if(/\bhub\s*2(?:\s*plus)?\b|\b(?:hub|central|alarma)\b[^+;,.]*\bajax\b/.test(clause))ajaxAlarm=true;
-  const shorthand=/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/i.test(clause);
+ // A pasted invoice calculation is not a trusted quantity or price. Hold it before splitting on commas or plus signs.
+ if(/(?:^|[^\p{L}\d])\d+(?:[.,]\d+)?\s*(?:€|eur(?:os?)?)?\s*[x×]\s*\d+\s*(?:=|€|eur(?:os?)?\b)|(?:^|\s)\d+[.,]\d+\s*[x×]/u.test(corrected))
+  return [{kind:'cantidad-pendiente',title:'Cantidad por revisar',term:corrected,qty:null,choices:[],pending:'Quita los importes y escribe solo el material y sus unidades.',fragment:corrected.slice(0,200)}];
+ // Sentence boundaries and decimal separators have different roles.
+ // Recording instructions aren't separate charged items. Keep original text for review.
+ corrected=corrected.replace(/(?:[.;]|^)[ \t]*(?:(?:quiero )?grabar (?:las )?(?:dos|2|ambas) vistas(?: por separado)?|una sola (?:imagen|vista)|vista panoramica unificada)(?=\s*(?:[.;]|$))/g,'; ');
+ corrected=corrected.replace(retentionPattern(),' ');
+ // A standalone technical rate is never a quote line. Keep raw requirements for review.
+ corrected=corrected.replace(inboundRequest(),' ').replace(/\bcon\s*(?=[;,.!?]|$)/g,'');
+ const viewingTail=/\bpara\s+(?:ver(?:los?|las?)?|visualizar(?:los?|las?)?|mostrar(?:los?|las?)?)\s+([^;,.!?+]+)(?=[;,.!?+]|$)/g;
+ corrected=corrected.replace(viewingTail,(phrase,tail)=>{
+  if(!/\b(?:simultane[ao](?:s|mente)?|a la vez|al mismo tiempo)\b/.test(tail)||
+     /\b(?:y|con)\s+(?:(?:\d+|uno?|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+)?(?:camaras?|grabador|nvr|switch|disco|detector|cajas?|soportes?)\b/.test(tail))return phrase;
+  return ' ';
+ });
+ // Remove only complete allocation statements, retaining original quoteText for validation.
+ corrected=corrected.split(/([.;!?])/).map(x=>poeSplitSentence().test(x.trim())?'':x).join('');
+ const chunks=corrected.replace(/(?<=\d),(?=\d+\s*(?:mbps|mbit\s*\/\s*s|fps|fotogramas?)\b)/g,'.').replace(/(?<=\d),(?=\d+\s*(?:mm|cm|m|tb|gb|teras?|terabytes?|gigas?|gigabytes?|mpx?|megapixels?|v|w|a)\b)/g,'.')
+  .replace(/(?<!\bref)[.!?]+(?=\s+|$)/g,' ; ')
+  .replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary)
+  .map(s=>s.trim()).filter(s=>s&&!detachedRate.test(s)&&!detachedResolution.test(s)&&!/^(?:gracias|muchas gracias|por favor|un saludo|saludos)[.!]*$/.test(s));
+ // First recognize roles, then resolve only context that has one clear source.
+ const photoShorthand=/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/i;
+ const otherBrand=/\b(?:hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/;
+ const unrelatedPhoto=/\b(?:fotocelulas?|barreras?|crepuscular|luz ambiente)\b/;
+ const detachedLocation=/^solo\s+(?:(?:los|las|de)\s+)?(?:(?:de)\s+)?(outdoor|exterior(?:es)?|indoor|interior(?:es)?)$/;
+ const eligiblePhoto=s=>photoShorthand.test(s)||facetas?.request(s)?.photo;
+ const parts=[];
+ for(const text of chunks.slice(0,10)){
+  const location=detachedLocation.exec(text);
+  const previous=parts.at(-1);
+  if(location&&previous&&eligiblePhoto(previous.text)&&!unrelatedPhoto.test(previous.text)){
+   previous.text=previous.text+' '+location[1];
+   previous.fragment=previous.fragment+', '+text;
+  } else if(previous&&photoMarked(previous.text)&&photoAccess(text)&&!text.replace(photoRefusal(),' ').trim()){
+   previous.text+=' '+text;
+   previous.fragment+=', '+text;
+  } else if(previous&&fireIntent(previous.text)&&/^(?:(?:sin|ni|no|excepto)\s+(?:humo|calor|temperatura|co\b|monoxido)|(?:(?:con|de)\s+)?(?:pilas?|baterias?)\s+(?:reemplazables?|intercambiables?|cambiables?|recambiables?|sustituibles?|selladas?|integradas?|no (?:cambiables?|reemplazables?))\b|(?:calor|co\b|monoxido)(?:\s+y\s+(?:humo|calor|co\b|monoxido)|$))/.test(text)){
+   previous.text+=' '+text;
+   previous.fragment+=', '+text;
+  } else parts.push({text,fragment:text});
+ }
+ const prepared=parts.map(({text,fragment})=>({...readClauseQuantity(text),fragment}));
+ const panelIntent=clause=>{
+  const term=clause.replace(requestLead,'').replace(qtyRx,'');
+  if(alarmKit.test(term)||alarmSystem.test(term)||/^(?:central(?:es)?|hub)\b/.test(term))return true;
+  return /^aj-hub(?:-|2-|plus-)/.test(term)&&!/\b(?:batt|dummy)\b/.test(term);
+ };
+ const panels=prepared.filter(x=>!x.quantityIssue&&panelIntent(x.text));
+ const photoRequirement=clause=>{
+  const term=clause.replace(requestLead,'').replace(qtyRx,'');
+  const d=facetas?.request(term);
+  return !/^(?:sin|no quiero|ya tengo|ya tenemos)\b/.test(term)&&!d?.noCamera&&!unrelatedPhoto.test(term)&&
+   Boolean(photoMarked(term)||/\bmotion\s*cam|\bfotodetector\w*\b|\bfoto\s*sensor(?:es)?\b|\bsensor(?:es)?\s+foto\b|\bphod\b/.test(term));
+ };
+ const basicNeedsPhoto=panels.length===1&&basicAlarmTerm.test(panels[0].text.replace(requestLead,'').replace(qtyRx,''))&&prepared.some(x=>photoRequirement(x.text));
+ const panel=panels.length===1?pick(panels[0].text,source,false,basicNeedsPhoto):null;
+ const alarmContext=Boolean(panel&&['central','kit-alarma','referencia'].includes(panel.kind));
+ const ajaxAlarm=alarmContext&&(panel.brand?panel.brand==='ajax':panel.choices.length>0&&panel.choices.every(p=>/^ajax(?: systems)?$/i.test(p.brand)));
+ const result=prepared.flatMap(({text,fragment,quantityIssue})=>{
+  let clause=text;
+  const inline=clause.endsWith(' para la partida anterior');
+  if(inline)clause=clause.replace(/ para la partida anterior$/,'');
+  clause=clause.replace(new RegExp('^('+number+')\\s+(?:para\\s+)?(dentro|fuera)$'),'$1 camaras $2');
+  if(/^(?:sin|no quiero|ya tengo|ya tenemos)\b/.test(clause))return null;
+  if(quantityIssue)return {kind:'cantidad-pendiente',title:'Cantidad por revisar',term:fragment,qty:null,choices:[],pending:'Confirma las unidades en esta partida.',fragment};
+  const alternate=sirenAlternatives(clause,source);
+  if(alternate)return alternate;
+  const shorthand=photoShorthand.test(clause)&&!unrelatedPhoto.test(clause);
   const onDemand=/\b(?:bajo demanda|a demanda|a peticion|phod)\b/.test(clause);
-  if(shorthand&&(alarmContext||ajaxAlarm||onDemand||/\bajax\b/.test(clause))&&!/\b(?:fotocelula|barrera|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(clause)){
-   clause=clause.replace(/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/gi,'detectores con foto');
+  if(panels.length>1&&photoRequirement(clause))
+   return {kind:'grupo-pendiente',title:'Detector con foto por asignar',term:fragment,qty:null,choices:[],pending:'Indica con qué central van estos detectores.',fragment};
+  if(shorthand&&(alarmContext||onDemand||/\bajax\b/.test(clause))&&!otherBrand.test(clause)){
+   clause=clause.replace(photoShorthand,'detectores con foto');
    if(ajaxAlarm&&!/\bajax\b/.test(clause))clause+=' Ajax';
   }
-  const part=pick(clause,source);
-  // Carry the central's meaning forward, even when the original text
-  // used an unbranded or misspelled description instead of "Hub Ajax".
-  if(part?.kind==='central'){
-   alarmContext=true;
-   const brand=part.brand;
-   ajaxAlarm=brand?brand==='ajax':part.choices.length>0&&part.choices.every(p=>/^ajax(?: systems)?$/i.test(p.brand));
+  const scope=/\s+en total$/.test(clause)?'total':/\s+(?:extras?|adicionales?|m[aá]s)$/.test(clause)?'extra':'';
+  if(scope)clause=clause.replace(/\s+(?:en total|extras?|adicionales?|m[aá]s)$/,'');
+  if(alarmContext){
+   const q=qtyRx.exec(clause),prefix=q?q[0]:'',term=clause.slice(prefix.length);
+   if(/^volumetricos?$/.test(term))clause=prefix+'detectores de movimiento';
+   else if(/^(?:de )?(?:puertas?|ventanas?)(?:\s+con\s+(?:vibracion(?:es)?|impacto(?:s)?|golpes?))?$/.test(term))
+    clause=prefix+'detector '+(term.startsWith('de ')?term:'de '+term);
   }
+  const part=pick(clause,source,false,basicNeedsPhoto);
+  if(part&&scope)part.scope=scope;
+  if(part){part.fragment=fragment;if(inline&&part.kind==='caja-asociada')part.inline=true;}
   return part;
  }).filter(Boolean);
+ const zoneOf=p=>{
+  if(p.kind!=='camara')return '';
+  const out=/\b(?:fuera|exterior(?:es)?|outdoor)\b/.test(p.term), inside=/\b(?:dentro|interior(?:es)?|indoor)\b/.test(p.term);
+  return out===inside?'':out?'fuera':'dentro';
+ };
+ for(const update of corrections){
+  const found=result.filter(p=>zoneOf(p)===update.zone);
+  if(found.length!==1||update.amount<1||update.amount>99||corrections.filter(t=>t.zone===update.zone).length!==1){
+   result.push({kind:'cantidad-pendiente',title:'Cantidad de cámaras por confirmar',term:update.zone,qty:null,choices:[],pending:'Confirma a qué grupo de cámaras se aplica el cambio.'});
+  }else{
+   const camera=found[0], row=result.indexOf(camera);
+   camera.qty=update.amount;
+   if(update.box&&!result[row+1]?.inline)result.splice(row+1,0,{kind:'caja-asociada',title:'Caja de conexiones',term:'caja asociada',qty:1,choices:[],pending:'Elige primero la cámara.',inline:true});
+  }
+ }
  if(chunks.length>10)result.push({title:'Resto de la lista',qty:1,choices:[],pending:'Divide este pedido en dos búsquedas.'});
- const cameras=result.reduce((a,x)=>a+(x.kind==='camara'?x.qty:0),0);
+ const cameraParts=result.filter(x=>x.kind==='camara');
+ const recParts=result.filter(x=>x.kind==='grabador');
+ const routed=chunks.some(x=>/\b(?:para|al|en)\s+(?:el\s+)?(?:primero|segundo|tercero|cuarto|otro|grabador\s*\d+)\b/.test(x));
+ if(routed&&cameraParts.length&&recParts.length){
+  result.push({kind:'asignacion-pendiente',title:'Reparto de cámaras por revisar',qty:null,choices:[],pending:'Indica cuántas cámaras van a cada grabador antes de añadir.'});
+ }
+ const cameras=cameraParts.reduce((a,x)=>a+x.qty,0);
  const rec=result.find(x=>x.kind==='grabador');
- if(rec&&rec.channels&&cameras>rec.qty*rec.channels){rec.choices=[];rec.pending='La cantidad de cámaras supera los canales del grabador.';}
+ if(rec&&recParts.length===1&&rec.channels&&cameras>rec.qty*rec.channels){rec.choices=[];rec.pending='La cantidad de cámaras supera los canales del grabador.';}
  return result;
 }
 
+const documentedKit='AJ-HUB2KIT4G-DP-PHOD-W', documentedKitDetector='AJ-MOTIONCAM-HDR-PHOD-W';
+const documentedPanels=new Set(['AJ-HUB-W','AJ-HUB2-4G-W',documentedKit]);
+function checkBundle(lines){
+ const panels=lines.filter(x=>documentedPanels.has(x.ref));
+ if(panels.length!==1||panels[0].qty!==1)return {lines};
+ const panel=panels[0];
+ for(const item of lines){
+  if(panel.ref==='AJ-HUB-W'&&item.ref===documentedKitDetector)
+   return {error:'El Hub original no admite el MotionCam HDR PhOD. Revisa la central o el detector.'};
+  if((panel.ref==='AJ-HUB2-4G-W'||panel.ref===documentedKit)&&item.ref==='FIBRA-DOORPROTECT-W')
+   return {error:'El Hub 2 4G no admite el DoorProtect Fibra cableado. Revisa la central o el detector.'};
+ }
+ if(panel.ref!==documentedKit)return {lines};
+ const cameras=lines.filter(x=>x.ref===documentedKitDetector);
+ const totalLines=lines.filter(x=>x.scope==='total');
+ if(totalLines.some(x=>x.ref!==documentedKitDetector))
+  return {error:'Revisa a qué detectores se refiere la cantidad total del kit.'};
+ if(!cameras.length)return {lines};
+ if(cameras.length!==1||!cameras[0].scope)
+  return {error:'El kit trae 2 MotionCam HDR PhOD. Indica si las unidades son en total o extra.'};
+ const item=cameras[0], inKit=2;
+ if(item.scope==='total'&&item.qty<inKit)return {error:'El kit ya incluye 2 detectores, más que el total solicitado.'};
+ const extra=item.scope==='total'?item.qty-inKit:item.qty;
+ return {lines:lines.flatMap(x=>x===item?(extra?[{...x,qty:extra}]:[]):[x]),note:'Incluye 2 · Añadir '+extra+' · Total '+(inKit+extra)};
+}
+
+// The filtered catalog carries both models; the suffix -S- distinguishes Superior.
 const baselineBulletHlvf=/^AJ-BULLETCAM-(?:5|8)-HLVF-[BW]$/i;
 const genericMountRequest=term=>term==='soporte asociado';
 function boxes(camera,source,request='caja'){
@@ -321,16 +686,79 @@ function boxes(camera,source,request='caja'){
   return [{...b,exactRelation:true,match:(mount?'Soporte de montaje':'Caja de conexiones')+' · relacionado con '+camera.ref+' en el CSV'}];
  }).sort((a,b)=>(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest};
+if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle};
 
 if(typeof document==='undefined')return;
 const $=id=>document.getElementById('hxaDraft'+id);
 const dialog=$('Dialog'),open=$('Open'),form=$('Form'),input=$('Text'),out=$('Results'),notice=$('Notice'),footer=$('Footer'),total=$('Total'),add=$('Add');
 if(!dialog||!open||!form)return;
-let state=[],source=[],pins=new Map();
+let state=[],source=[],pins=new Map(),priceCaps=[],installed=[],quoteText="",installedError="";
+// These are requested quote limits, not catalogue filters or final prices.
+// Owned items describe a system, not quote lines.
+function readInstalled(value){
+ const owned=[];
+ const declaresOwned=/^(?:(?:el cliente|la clienta)\s+(?:ya\s+)?tiene|(?:ya\s+)?ten(?:go|emos))\b/;
+ const asks=/^(?:ahora\s+)?(?:necesit(?:o|amos|a)|quier(?:o|e)|querria)\b/;
+ const requestLead=/^(?:ahora\s+)?(?:necesit(?:o|amos|a)|quier(?:o|e)|querr[ií]a)\b\s*/iu;
+ const query=pastedRequest(value).split(/[;\n]+|(?<!\bref)[.!?]+(?=\s+|$)|\s+y\s+(?=(?:ahora\s+)?(?:necesit(?:o|amos|a)|quier(?:o|e)|querr[ií]a)\b)/iu).flatMap(text=>{
+  const clause=normalize(text);
+  if(declaresOwned.test(clause)){owned.push(clause);return [];}
+  return [{text:text.trim(),asks:asks.test(clause)}];
+ });
+ return {query:owned.length?query.map(x=>x.asks?x.text.replace(requestLead,''):x.text).filter(Boolean).join(' ; '):value,owned};
+}
+function installedConstraint(owned,query,items,cameras,newRecorders){
+ const recorders=owned.filter(x=>/\b(?:grabador(?:es)?|nvr|dvr)\b/.test(x)||/\baj-nvr\d+/.test(x));
+ if(cameras&&recorders.length){
+  if(recorders.length!==1||newRecorders||/\b(?:sustituir|reemplazar|cambiar)\b/.test(normalize(query)))
+   return 'Aclara qué cámaras se añaden o sustituyen y en qué grabador.';
+  if(/\bpara (?:otro sistema|otra instalacion|otro grabador)\b/.test(normalize(query)))
+   return 'Indica qué cámaras van al otro sistema y cuáles al grabador actual.';
+  const record=recorders[0];
+  if(/\bgrabadores\b/.test(record)||(record.match(/\baj-nvr\d+[-a-z0-9]*/g)||[]).length>1)
+   return 'Indica cuántas cámaras van a cada grabador instalado.';
+  if(/\ben total\b/.test(normalize(query)))
+   return 'Indica cuántas cámaras nuevas quieres añadir, sin contar las que ya tienes.';
+  const asNum=m=>m?(words[m[1]]??Number(m[1])):null;
+  const amount=number;
+  const total=asNum(new RegExp('\\b('+amount+')\\s+canal(?:es)?(?!\\s+(?:libres?|ocupados?))\\b').exec(record));
+  const free=asNum(new RegExp('\\b('+amount+')\\s+canal(?:es)?\\s+libres?\\b').exec(record));
+  const occupied=asNum(new RegExp('\\b('+amount+')\\s+(?:canal(?:es)?\\s+)?ocupados?\\b').exec(record));
+  const usedCameras=asNum(new RegExp('\\b('+amount+')\\s+camaras?\\b').exec(record));
+  const used=occupied??usedCameras;
+  if((total!==null&&(free>total||used>total||free!==null&&used!==null&&free+used!==total))||(occupied!==null&&usedCameras!==null&&occupied!==usedCameras))
+   return 'Los datos del grabador no cuadran. Confirma los canales libres.';
+  if(total!==null&&cameras>total)
+   return 'Si van al grabador actual, '+cameras+' cámaras superan sus '+total+' canales.';
+  const available=free??(total!==null&&used!==null?total-used:null);
+  if(available===null)return 'Si van al grabador actual, ¿cuántos canales libres quedan?';
+  if(cameras>available)return 'Pides '+cameras+' cámaras y el grabador actual tiene '+available+(available===1?' canal libre.':' canales libres.');
+ }
+ const photoDevices=items.filter(x=>x.ref===documentedKitDetector||/^AJ-MOTIONCAM/i.test(x.ref)&&facetas?.item(x).photo);
+ const hubs=owned.filter(x=>/\b(?:central(?:es)?|hub)\b/.test(x)||/\baj-hub/.test(x));
+ if(photoDevices.length&&hubs.length){
+  if(hubs.length!==1||items.some(x=>documentedPanels.has(x.ref)||/^AJ-HUB(?:-|2-|PLUS-)/.test(x.ref)))
+   return 'Indica con qué central se usarán los detectores con foto.';
+  if(/(?<![a-z0-9-])aj-hub-[bw](?![a-z0-9-])/.test(hubs[0]))return 'El Hub original que ya tienes no admite ese MotionCam.';
+  if(photoDevices.some(x=>x.ref!==documentedKitDetector))return 'Confirma la compatibilidad del detector con la central instalada antes de añadir.';
+  if(!/(?<![a-z0-9-])aj-hub2-4g-[bw](?![a-z0-9-])/.test(hubs[0]))return 'Confirma el modelo de la central instalada antes de añadir los detectores con foto.';
+ }
+ return '';
+}
+function readPriceCaps(value){
+ const caps=[];
+ const money=/(?:\b(?:con|de|por)[ \t]+)?(?:\b(?:un[ \t]+)?m[aá]xim[oa](?:[ \t]+de)?|\bhasta|\bno[ \t]+m[aá]s[ \t]+de|\b(?:que[ \t]+)?no[ \t]+pas(?:e|en)[ \t]+de|\btope(?:[ \t]+de)?|\bpresupuesto[ \t]+(?:m[aá]ximo|de)(?:[ \t]+de)?)[ \t]+(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[,.]\d{1,2})?)[ \t]*(?:€|euros?\b|EUR\b)(?:[ \t]+(en[ \t]+total|por[ \t]+(?:unidad|c[aá]mara)|cada[ \t]+un[ao]))?/giu;
+ const query=pastedRequest(value).replace(money,(whole,amount,scope)=>{
+  caps.push(amount+' €'+(scope?' '+scope.toLowerCase():''));
+  return ' ';
+ });
+ return {query,caps};
+}
+
 const el=(tag,text,className)=>{const a=document.createElement(tag);if(text!==undefined)a.textContent=text;if(className)a.className=className;return a;};
 const stock=p=>({available:'Disponible',low:'Stock bajo',unknown:'Stock por confirmar',unavailable:'Agotada'})[p.stock]||'';
-function reset(){state=[];source=[];out.replaceChildren();notice.textContent='';footer.hidden=true;add.disabled=true;out.scrollTop=0;}
+let lookupOnly=false;
+function reset(){lookupOnly=false;state=[];source=[];priceCaps=[];installed=[];quoteText='';installedError='';out.replaceChildren();notice.textContent='';footer.hidden=true;add.disabled=true;out.scrollTop=0;}
 open.onclick=()=>{reset();pins.clear();input.value='';dialog.showModal();$('Title').focus({preventScroll:true});};
 $('Close').onclick=()=>dialog.close();
 dialog.addEventListener('close',()=>{reset();pins.clear();input.value='';open.focus({preventScroll:true});});
@@ -338,26 +766,263 @@ input.addEventListener('input',reset);
 function chosen(s){const ref=s?.select?.value;return ref?s.part.choices.find(p=>p.ref===ref)??null:null;}
 function units(s){return !s?NaN:s.qty?Number(s.qty.value):units(s.parent);}
 function quantities(){
- return state.map(s=>{const p=chosen(s),q=units(s);return p&&p.stock!=='unavailable'&&Number.isInteger(q)&&q>=1&&q<=99?{...p,qty:q}:null;});
+ const line=s=>{const p=chosen(s),q=units(s);return p&&p.stock!=='unavailable'&&Number.isInteger(q)&&q>=1&&q<=99?{...p,qty:q,scope:s.part.scope||''}:null;};
+ return state.flatMap(s=>{
+  if(!s.alternativeRows)return [line(s)];
+  const chosenRows=s.alternativeRows.filter(r=>r.checkbox.checked);
+  return chosenRows.length?chosenRows.map(line):[null];
+ });
+}
+// Preview only: no inferred compatibility or automatic addition of batteries.
+function powerReview(text, lines){
+ const q=normalize(text);
+ const offGrid=/\b(?:sin (?:acceso a (?:la )?)?(?:corriente|red electrica|suministro electrico|enchufe)|no (?:hay|tiene|tenemos) (?:corriente|luz|red electrica))\b/.test(q);
+ const hasCentral=lines.some(p=>/^AJ-HUB/i.test(p.ref)||/^central (?:de alarma|receptora)\b/.test(normalize(p.description)));
+ const exactBP=lines.filter(p=>p.ref==='AJ-HUBBP-W');
+ const hasAlarmIntent=/\b(?:alarma|hub|central receptora)\b/.test(q);
+ if(offGrid&&(hasCentral||hasAlarmIntent)){
+  if(exactBP.length&&!lines.some(p=>p.ref==='SF-BATT-75V-3200WH'))
+   return {hold:'¿Tiene una alimentación compatible ya instalada o necesitas incluirla?'};
+  return {hold:'Sin red eléctrica: confirma la central y su alimentación antes de añadir.'};
+ }
+ if(exactBP.length&&!lines.some(p=>p.ref==='SF-BATT-75V-3200WH'))
+  return {note:'Hub BP: alimentación no incluida.'};
+ return {};
+}
+// Physical cameras consume sockets; independently recorded views consume channels.
+function recordingReview(rows,quote,capacity,recorders){
+ if(!recorders)return '';
+ const request=normalize(quote);
+ const separate=/\b(?:grabar (?:las )?(?:dos|2|ambas) vistas|(?:dos|2|ambas) vistas (?:por separado|independientes?))\b/.test(request);
+ const combined=/\b(?:una sola (?:imagen|vista)|panorama unico|vista panoramica unificada)\b/.test(request);
+ if(separate&&combined)return 'Confirma si necesitas una panorámica única o grabar las dos vistas por separado.';
+ let cameras=0,channels=0,unverified=false,checkPair=false;
+ for(const {product,qty} of rows){
+  if(!product||!qty)continue;
+  const desc=normalize(product.description);
+  const two=/\b(?:dos|2)\s+(?:canales? de video|vistas|flujos(?: de video)?)\s+independientes?\b/.test(desc);
+  const single=/\b(?:un solo canal de video|una sola salida de video|panorama cosido en (?:una sola imagen|un solo flujo))\b/.test(desc);
+  const multi=two||/\b(?:doble lente|doble sensor|dos lentes|2 lentes|multisensor|doble vista)\b/.test(desc);
+  cameras+=qty;channels+=qty;
+  if(!multi)continue;
+  if(two&&separate&&!single){channels+=qty;checkPair=true;}
+  else if((single&&!two)&&!separate)continue;
+  else unverified=true;
+ }
+ if(recorders===1&&capacity&&channels>capacity&&channels>cameras)
+  return cameras+' cámaras físicas · '+channels+' canales para grabar las vistas · '+capacity+' disponibles en el grabador.';
+ if(unverified||separate&&!checkPair)return 'Confirma si el modelo entrega una panorámica única o dos vistas de grabación independientes.';
+ if(checkPair)return 'Confirma que el grabador admite las dos vistas de la cámara como canales independientes.';
+ return '';
+}
+// A playable stream cannot verify an analytics event or its notification.
+function recorderEventReview(rec,query,raw){
+ if(!rec)return '';
+ const clean=t=>normalize(t).replace(/\b(?:sin|no necesito|no quiero)\s+(?:(?:alertas?|avisos?)\s+de\s+)?(?:cruce de linea|deteccion de personas?|avisos? de personas?)\b/g,'');
+ const text=clean(raw);
+ const line=/\b(?:cruce de linea|cuando (?:una )?persona cruce|cuando alguien cruce)\b/.test(text);
+ const person=/\b(?:avisos? de personas?|deteccion de personas?|avise (?:si|cuando) (?:pasa|entra|cruza) (?:una )?persona)\b/.test(text);
+ const product=chosen(rec);
+ const desc=normalize(product?.description);
+ const gigabitPorts=/\b(?:puertos?|bocas?)\s+(?:rj45\s+)?poe\+?\s+(?:giga(?:bit)?|1\s*gbps)\b/;
+ const recTerm=normalize(rec.part.term);
+ const wholeNvrOnly=!/\b(?:switch|conmutador)\b/.test(normalize(query));
+ if((gigabitPorts.test(recTerm)||wholeNvrOnly&&gigabitPorts.test(normalize(query)))&&product&&!gigabitPoe(product)){
+  if(/\bpuertos?\s+(?:rj45\s+)?poe\+?\s+(?:de\s+)?10\s*\/\s*100\s*(?:mbps|ethernet)\b/.test(desc))
+   return 'No cumple: los puertos PoE del grabador son 10/100, no gigabit.';
+  return 'Confirma la velocidad de los puertos PoE del grabador, no solo la del enlace de red.';
+ }
+ if(!line&&!person)return '';
+ const event=line?'cruce de línea':'aviso de persona';
+ const onlyMotion=/\b(?:solo (?:deteccion de )?movimiento|sin analitica(?: de video)?)\b/.test(desc);
+ const wantsOnboard=/\b(?:cruce de linea|deteccion de personas?|analitica)\s+(?:en el|en)\s+(?:nvr|grabador)\b/.test(text);
+ const cameraOnly=/\b(?:solo eventos? de (?:la )?camara|sin analitica (?:en (?:el )?grabador|integrada)|solo evento de camara)\b/.test(desc);
+ if(wantsOnboard&&cameraOnly&&!/\b(?:cruce de linea|analitica|deteccion de personas?) en (?:el )?(?:nvr|grabador)\b/.test(desc))return 'No cumple: el evento viene de la cámara; se pidió análisis en el grabador.';
+ const explicitlyAbsent=line?/\bsin cruce de linea\b/.test(desc):/\bsin deteccion de personas?\b/.test(desc);
+ if(explicitlyAbsent||onlyMotion&&!/\b(?:cruce de linea|deteccion de personas?)\b/.test(desc))
+  return 'No cumple '+event+': detectar movimiento o grabar vídeo no equivale al aviso solicitado.';
+ if(/\b(?:ya tengo camaras?|camaras? instaladas?|camaras? existentes?|camaras? onvif|camaras? de otra marca)\b/.test(text))
+  return 'Para verificar '+event+', indica el modelo de las cámaras existentes. Grabar vídeo no confirma que llegue el aviso.';
+ return 'Confirma '+event+' y su aviso con el modelo exacto de cámara y grabador.';
+}
+function retentionReview(all,raw){
+ const text=normalize(raw);
+ const days=[...new Set([...text.matchAll(retentionPattern())].map(m=>Number(m[1]||m[2])))];
+ if(!days.length)return '';
+ if(days.length!==1||!days[0])return 'Confirma cuántos días de grabación necesitas.';
+ const need=days[0]+' días';
+ const continuous=/\b(?:24\s*\/\s*7|grabacion continua|dias seguidos|dias continuos|dias ininterrumpidos)\b/.test(text);
+ const eventOnly=/\b(?:por eventos?|solo (?:por |con )?movimiento)\b/.test(text);
+ if(!continuous||eventOnly)return 'Para verificar '+need+', confirma si la grabación es continua o por eventos y cuánto espacio ocupa.';
+ const rates=[...new Set([...text.matchAll(/\b(\d{1,3}(?:[.,]\d{1,3})?)\s*(?:mbps|mbit\/s)\s+(?:totales (?:de grabacion|grabados)|de media total grabada)\b/g)].map(m=>Number(m[1].replace(',','.'))))];
+ if(rates.length!==1||!rates[0])return 'Para verificar '+need+' de grabación continua, indica el bitrate medio total grabado (Mbps).';
+ const disks=all.flatMap(p=>{
+  const d=facetas?.diskItem(p);
+  return d?.type?[{capacity:d.capacity,qty:p.qty}]:[];
+ });
+ if(!disks.length||disks.some(d=>!(d.capacity>0)))return 'Confirma el almacenamiento disponible para '+need+' de grabación.';
+ const mirror=/\b(?:en espejo|raid\s*1|archivo duplicado)\b/.test(text);
+ const count=disks.reduce((n,d)=>n+d.qty,0);
+ if(mirror&&count!==2)return 'Confirma el par de discos y su capacidad en espejo para '+need+'.';
+ const upperTB=(mirror?Math.min(...disks.map(d=>d.capacity)):disks.reduce((n,d)=>n+d.qty*d.capacity,0))/1000;
+ const required=rates[0]*0.0108*days[0];
+ const fmtTB=n=>n.toLocaleString('es-ES',{maximumFractionDigits:3})+' TB';
+ if(required>upperTB+1e-8){
+  return need+' necesitan '+fmtTB(required)+' antes de margen; con los discos elegidos el máximo nominal'+(mirror?' en espejo':'')+' es '+fmtTB(upperTB)+'.';
+ }
+ return 'Para '+need+': '+fmtTB(required)+' estimados antes de margen. Confirma la capacidad utilizable'+(count>1?' y el modo de los discos':'')+'.';
+}
+// Inbound load is not output bandwidth, channel count, recording rate or live decode.
+function videoRateReview(rec,recorders,raw){
+ const text=normalize(raw);
+ if(!/\b(?:nvr|grabador)\b/.test(text)&&!rec)return '';
+ const inbound=[...text.matchAll(inboundRequest())];
+ if(inbound.length){
+  const product=rec&&chosen(rec);
+  const desc=normalize(product?.description);
+  const documented=[...desc.matchAll(/\b(?:ancho de banda (?:total )?(?:de entrada|entrante)|(?:entrada|entrante)\s*:)\s*:?\s*(?:hasta\s+)?(\d{1,4}(?:[.,]\d{1,3})?)\s*(?:mbps|mbit\s*\/\s*s)\b/g)].map(m=>Number(m[1].replace(',','.')));
+  const negated=/\b(?:sin|no quiero|no necesito|no hace falta|en vez de)\b/.test(text);
+  if(negated||recorders!==1||documented.length!==1||!product)return 'Confirma el ancho de banda de entrada del grabador; no basta con el dato de salida.';
+  for(const [,qualifier,value] of inbound){
+   const required=Number(value.replace(',','.'));
+   if(!required)return 'Confirma el ancho de banda de entrada solicitado.';
+   if(documented[0]<required||qualifier==='mas de'&&documented[0]===required)
+    return 'No cumple: el grabador admite '+documented[0]+' Mbps de entrada; se pidieron '+(qualifier==='mas de'?'más de ':'')+required+' Mbps.';
+  }
+ }
+ const wantsFullView=text.split(/[;,.!?]/).some(clause=>{
+  const view=/\b(?:ver(?:los?|las?)?|visualizar(?:los?|las?)?|mostrar(?:los?|las?)?|en directo|vista en vivo)\b/.exec(clause);
+  if(!view||/\b(?:no necesito|no quiero|sin necesidad de)\b/.test(clause.slice(0,view.index)))return false;
+  const detail=clause.slice(view.index).split(/\s+y\s+(?=(?:\d+|uno?|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+(?:camaras?|grabador|nvr|switch|disco|detector)\b)/)[0];
+  return /\b(?:simultane[ao](?:s|mente)?|a la vez|al mismo tiempo)\b/.test(detail)&&/\b(?:resolucion (?:completa|maxima|original)|(?:senal|flujo) principal|\d{1,2}\s*(?:mpx?|megapixels?|k|fps)\b)/.test(detail);
+ });
+ if(wantsFullView)
+  return 'Confirma cuántas señales principales puede mostrar a la vez el grabador a esa resolución y fps. La salida HDMI no confirma esa capacidad.';
+ return '';
+}
+// A stated split allocates existing cameras, not additional order lines.
+// Only accept a complete, unambiguous sentence containing both destinations.
+function poeSplitSentence(){
+ const endpoint='(?:al|en el)\\s+(grabador|nvr|switch)';
+ const amount='('+number+')\\s+(?:camaras?\\s+)?(?:(?:van|conectadas?)\\s+)?'+endpoint;
+ return new RegExp('^(?:repart[oe]\\s*:?\\s*|de esas\\s+)?'+amount+'\\s+y\\s+'+amount+'$');
+}
+function poeSplitReview(raw, cameraRows, rec, recorders, switches){
+ const text=normalize(raw);
+ const rx=poeSplitSentence();
+ const matches=text.split(/[.;!?]+/).map(x=>rx.exec(x.trim())).filter(Boolean);
+ if(!matches.length)return null;
+ if(matches.length!==1||!rec||recorders!==1||switches.length!==1||units(switches[0])!==1)
+  return 'Confirma el reparto en un grabador y un switch concretos.';
+ const [,first,dst1,second,dst2]=matches[0];
+ const names=[dst1==='nvr'?'grabador':dst1,dst2==='nvr'?'grabador':dst2];
+ const amounts=[words[first]??Number(first),words[second]??Number(second)];
+ if(names[0]===names[1]||amounts.some(n=>!Number.isInteger(n)||n<0||n>99))
+  return 'Confirma el reparto de cámaras entre el grabador y el switch.';
+ const count=cameraRows.reduce((n,r)=>n+r.qty,0);
+ const distribution=names[0]==='grabador'?amounts:[amounts[1],amounts[0]];
+ const summary='Reparto: '+distribution[0]+' al grabador y '+distribution[1]+' al switch.';
+ if(distribution[0]+distribution[1]!==count)return summary+' No coincide con las '+count+' cámaras del presupuesto.';
+ const products=[chosen(rec),chosen(switches[0])];
+ for(let i=0;i<2;i++){
+  const name=i?'switch':'grabador', ports=products[i]?poePortCount(products[i]):null;
+  if(ports!==null&&distribution[i]>ports)return summary+' No cumple: '+distribution[i]+' cámaras para '+ports+' puertos PoE del '+name+'.';
+ }
+ if(products.some(p=>!p||poePortCount(p)===null))return summary+' Confirma los puertos PoE de ambas referencias.';
+ // Only use explicitly documented PoE maxima and total budgets. Never use general input consumption.
+ const watts=(p,rx)=>{
+  const facts=[...normalize(p?.description).matchAll(rx)].map(m=>Number(m[1].replace(',','.')));
+  return facts.length===1&&facts[0]>0?facts[0]:null;
+ };
+ const cameraRefs=new Set(cameraRows.map(r=>r.product?.ref));
+ if(cameraRefs.size===1&&cameraRows[0]?.product){
+  const max=watts(cameraRows[0].product,/\bconsumo maximo poe\s*:?\s*(\d{1,3}(?:[.,]\d+)?)\s*w\b/g);
+  let verified=Boolean(max);
+  for(let i=0;i<2;i++){
+   if(!distribution[i])continue;
+   const name=i?'switch':'grabador';
+   const port=watts(products[i],/\bpotencia poe maxima por puerto\s*:?\s*(\d{1,3}(?:[.,]\d+)?)\s*w\b/g);
+   const total=watts(products[i],/\bpresupuesto poe total\s*:?\s*(\d{1,4}(?:[.,]\d+)?)\s*w\b/g);
+   if(max&&port&&max>port)return summary+' No cumple: '+max+' W por cámara frente a '+port+' W por puerto del '+name+'.';
+   if(max&&total&&max*distribution[i]>total)return summary+' No cumple: '+Number((max*distribution[i]).toFixed(2))+' W frente a '+total+' W PoE totales del '+name+'.';
+   verified=verified&&Boolean(port&&total);
+  }
+  if(verified)return summary+' Puertos y potencia nominal documentada suficientes; falta confirmar estándar PoE y compatibilidad de red.';
+ }
+ // A port count alone does not establish power, PoE standard, or network interoperability.
+ return summary+' Puertos suficientes; falta confirmar potencia por puerto y total, estándar PoE y compatibilidad de red.';
 }
 function refresh(){
  for(const s of state){if(s.caption){const n=units(s);s.caption.textContent='Referencia · '+(n>0?n+' uds., una por cámara':'una por cámara');}}
  const all=quantities(),ready=all.length>0&&all.every(Boolean);
- const cameras=state.filter(s=>s.part.kind==='camara').reduce((n,s)=>n+(units(s)||0),0);
- const nvrs=state.filter(s=>s.part.kind==='grabador');
- const capacity=nvrs.reduce((n,s)=>n+s.part.channels*(s.qty?(units(s)||0):s.part.qty),0);
- const conflict=Boolean(cameras&&nvrs.length&&capacity&&cameras>capacity);
- add.disabled=!ready||conflict;
- total.textContent=conflict?cameras+' cámaras · '+capacity+' canales':ready?fmt(unitTotal(all))+' PVP':'';
+ const cameraRows=state.filter(s=>s.part.kind==='camara'||/^camaras? ip\b/.test(normalize(chosen(s)?.description)))
+  .map(s=>({product:chosen(s),qty:units(s)||0}));
+ const cameras=cameraRows.reduce((n,r)=>n+r.qty,0);
+ const nvrs=state.flatMap(s=>{
+  const product=chosen(s);
+  const description=normalize(product?.description);
+  if(s.part.kind!=='grabador'&&!/^grabador nvr\b/.test(description))return [];
+  const capacity=Number(/^grabador nvr\s*[-|·:]?\s*(\d{1,3})\s*(?:canales?|ch)\b/.exec(description)?.[1])||s.part.channels||0;
+  return [{capacity,qty:s.qty?(units(s)||0):s.part.qty}];
+ });
+ const capacity=nvrs.reduce((n,rec)=>n+rec.capacity*rec.qty,0);
+ const recordings=recordingReview(cameraRows,quoteText,capacity,nvrs.reduce((n,r)=>n+r.qty,0));
+ const conflict=Boolean(cameras&&nvrs.length&&nvrs.every(x=>x.capacity)&&capacity&&cameras>capacity);
+ const hubConflict=ready&&all.some(p=>hubBasicRef.test(p.ref))&&all.some(p=>/^AJ-MOTIONCAM/i.test(p.ref)&&facetas?.item(p).photo);
+ const bundle=hubConflict?{error:'El Hub original no admite MotionCam. Revisa la central o el detector.'}:ready?checkBundle(all):{};
+ installedError=installedConstraint(installed,quoteText,all.filter(Boolean),cameras,nvrs.length);
+ const switches=state.filter(s=>s.part.kind==='switch-poe'||isPoeSwitch(chosen(s)));
+ let poeNotice='';
+ const rec=state.find(s=>s.part.kind==='grabador'||/^grabador nvr\b/.test(normalize(chosen(s)?.description)));
+ const allocation=poeSplitReview(quoteText,cameraRows,rec,nvrs.reduce((n,r)=>n+r.qty,0),switches);
+ if(cameras&&nvrs.length===1&&!switches.length&&/\bcon (?:puertos? )?poe\b/.test(rec?.part.term||'')){
+  const ports=chosen(rec||{})?poePortCount(chosen(rec)):null;
+  if(ports!==null&&ports<cameras)poeNotice='Conexión directa: '+cameras+' cámaras para '+ports+' puertos PoE del grabador. Confirma la alimentación de las restantes.';
+  else poeNotice='Confirma la alimentación y potencia PoE del grabador antes de añadir.';
+ }
+ if(cameras&&switches.length){
+  const sw=switches.length===1&&units(switches[0])===1?chosen(switches[0]):null;
+  const ports=sw?poePortCount(sw):null;
+  const partial=/\b(?:externamente|alimentacion externa|alimentacion aparte|no todas|por separado)\b/.test(normalize(quoteText));
+  if(nvrs.length&&rec&&((chosen(rec)&&poePortCount(chosen(rec))>0)||/\bcon (?:puertos? )?poe\b/.test(rec.part.term||'')))
+   poeNotice='Confirma cuántas cámaras se alimentarán desde el grabador y cuántas desde el switch.';
+  else if(!sw||partial)poeNotice='Confirma qué cámaras se alimentarán desde cada switch.';
+  else if(ports!==null&&ports<cameras)poeNotice='Si todas van al switch: '+cameras+' cámaras para '+ports+' puertos PoE. Confirma la alimentación.';
+  else poeNotice='Confirma los puertos PoE utilizables y la potencia antes de añadir.';
+ }
+ if(allocation)poeNotice=allocation;
+ const events=recorderEventReview(rec,quoteText,input.value);
+ const videoRate=videoRateReview(rec,nvrs.reduce((n,r)=>n+r.qty,0),input.value);
+ const retention=retentionReview(all.filter(Boolean),input.value);
+ const power=powerReview(quoteText,all.filter(Boolean));
+ add.disabled=lookupOnly||!ready||conflict||Boolean(bundle.error)||priceCaps.length>0||Boolean(installedError)||Boolean(poeNotice)||Boolean(recordings)||Boolean(events)||Boolean(videoRate)||Boolean(retention)||Boolean(power.hold);
+ total.textContent=bundle.error||recordings||events||videoRate||retention||installedError||poeNotice||power.hold||(
+  conflict?cameras+' cámaras · '+capacity+' canales':ready?[bundle.note,power.note,fmt(unitTotal(bundle.lines))+' PVP'].filter(Boolean).join(' · '):'');
+
 }
 function draw(s){
  const p=s.part,card=s.card;card.replaceChildren();
- s.select=s.qty=s.caption=null;
+ s.select=s.qty=s.caption=s.alternativeRows=null;
  card.className=p.choices.length?'hxad-card hxad-card-ready':'hxad-card hxad-card-pending';
  card.append(el('h3',p.title));
+ if(p.alternatives){
+  card.className='hxad-card hxad-card-pending';
+  card.append(el('p','Marca una opción o las dos.','hxad-note'));
+  s.alternativeRows=p.alternatives.map((part,index)=>{
+   const child={part,key:s.key+'|opcion|'+index,card:el('section',undefined,'hxad-card')};
+   draw(child);
+   const label=el('label',part.title+' · incluir');
+   const checkbox=el('input');checkbox.type='checkbox';checkbox.disabled=!part.choices.some(v=>v.stock==='available'||v.stock==='low');
+   checkbox.onchange=refresh;label.append(checkbox);card.append(label,child.card);
+   return Object.assign(child,{checkbox});
+  });
+  return;
+ }
  if(p.approximate)card.append(el('p','Referencia parecida. Confirma cuál querías.'));
  if(!p.choices.length){
+  if(p.kind==='camara'&&p.qty)card.append(el('p',p.qty+' uds.','hxad-note'));
   card.append(el('p',p.pending,'hxad-note'));
+  if(p.fragment&&(p.kind==='cantidad-pendiente'||p.kind==='color-pendiente'||p.kind==='general'))card.append(el('p',p.fragment,'hxad-note'));
   if(p.options?.length){
    const filters=el('div',undefined,'hxad-facets');
    for(const option of p.options){
@@ -423,9 +1088,14 @@ function draw(s){
 function updateBoxes(s){
  const v=chosen(s.parent);
  const matches=boxes(v,source,s.part.term);
+ if(s.part.inline&&s.parent){
+  const t=s.parent.part.term;
+  const group=/\b(?:fuera|exterior(?:es)?|outdoor)\b/.test(t)?'exterior':/\b(?:dentro|interior(?:es)?|indoor)\b/.test(t)?'interior':s.parent.part.title;
+  s.part.title=(s.part.term.startsWith('soporte')?'Soporte de montaje':'Caja de conexiones')+' · '+group;
+ }
  const exact=matches.filter(m=>m.exactRelation&&m.stock!=='unavailable');
- s.part.choices=matches;
  if(s.part.term.startsWith('soporte')&&v)s.part.title='Soporte de montaje · '+v.ref;
+ s.part.choices=matches;
  if(genericMountRequest(s.part.term))s.part.title=v?'Accesorio compatible · '+v.ref:'Accesorio compatible';
  s.part.recommend=!genericMountRequest(s.part.term)&&((s.part.term.startsWith('caja')&&matches.length===1)||exact.length===1);
  s.part.pending=v?(s.part.term.startsWith('soporte')&&baselineBulletHlvf.test(v.ref)
@@ -494,35 +1164,50 @@ function searchNow(){
  const counts=new Map();
  for(const p of source){const key=p.ref.trim().toUpperCase();counts.set(key,(counts.get(key)||0)+1);}
  source=source.filter(p=>counts.get(p.ref.trim().toUpperCase())===1);
- const parts=parse(input.value,source);
- if(!parts.length){notice.textContent='Describe el material que necesitas.';return;}
+ const lookup=lookupRequest(input.value);
+ lookupOnly=lookup!==null;
+ if(lookupOnly&&!lookup){notice.textContent='Haz solo la búsqueda o describe un presupuesto, por separado.';return;}
+ const {query,caps}=readPriceCaps(lookupOnly?lookup:input.value);
+ const context=readInstalled(query);
+ installed=context.owned;quoteText=context.query;
+ priceCaps=caps;
+ const parts=parse(quoteText,source);
+ if(caps.length)notice.textContent='Límite: '+caps.join(' · ')+'. Falta comprobar el precio final.';
+ if(!parts.length){if(!caps.length)notice.textContent=installed.length?'Indica qué quieres añadir al equipo que ya tienes.':'Describe el material que necesitas.';return;}
  
  const cameraPart=p=>p.kind==='camara'||(p.kind==='referencia'&&p.choices.length===1&&/^camara\s+(?:ip|bullet|turret|domo|dome)\b/.test(normalize(p.choices[0].description))&&isProduct(p.choices[0]));
- const cameraCount=parts.filter(cameraPart).length;
- const accessoryPart=parts.find(p=>p.kind==='caja-asociada');
- let previousCamera;
- const keys=new Map();
+ const cameras=parts.filter(cameraPart);
+ const associations=new Map();
+ for(let i=0;i<parts.length;i++){
+  const p=parts[i], previous=parts[i-1];
+  if(p.kind!=='caja-asociada')continue;
+  const parent=cameras.length===1?cameras[0]:p.inline&&previous&&cameraPart(previous)?previous:null;
+  if(parent)associations.set(p,parent);
+  else if(cameras.length>1)p.pending='Indica para qué grupo de cámaras quieres este accesorio.';
+ }
+ const keys=new Map(),rows=new Map();
  for(const part of parts){
   const stem=part.kind+'|'+part.term;
   const count=(keys.get(stem)||0)+1;keys.set(stem,count);
-  const s={part,key:stem+'|'+count,card:el('section',undefined,'hxad-card'),parent:part.kind==='caja-asociada'&&cameraCount===1?previousCamera:null};
-  if(part.kind==='caja-asociada'&&cameraCount>1)part.pending='Hay varios grupos de cámaras. Indica los soportes por grupo.';
-  if(cameraPart(part)&&cameraCount===1&&accessoryPart){
-   const viable=p=>boxes(p,source,accessoryPart.term).some(b=>b.stock==='available'||b.stock==='low');
-   part.choices.sort((a,b)=>Number(viable(b))-Number(viable(a)));
-  }
-  
-  state.push(s);if(cameraPart(part))previousCamera=s;
-  if(s.parent)updateBoxes(s);else draw(s);
+  const s={part,key:stem+'|'+count,card:el('section',undefined,'hxad-card'),parent:null};
+  state.push(s);rows.set(part,s);
+  if(part.kind!=='caja-asociada')draw(s);
   out.append(s.card);
  }
- footer.hidden=false;out.scrollTop=0;refresh();
+ for(const s of state.filter(s=>s.part.kind==='caja-asociada')){
+  s.parent=rows.get(associations.get(s.part))??null;
+  if(s.parent)updateBoxes(s);else draw(s);
+ }
+ if(lookupOnly)notice.textContent='Solo búsqueda · No modifica el presupuesto.';
+ footer.hidden=lookupOnly;out.scrollTop=0;refresh();
 }
 add.onclick=()=>{
  const items=quantities();
- if(add.disabled||!items.length||items.some(x=>!x))return;
+ if(lookupOnly||priceCaps.length||installedError||add.disabled||!items.length||items.some(x=>!x))return;
  add.disabled=true;
- if(window.HX_CATALOGO_ASISTENTE?.append(items))dialog.close();
+ const bundle=checkBundle(items);
+ if(bundle.error)return refresh();
+ if(window.HX_CATALOGO_ASISTENTE?.append(bundle.lines.map(({scope,...item})=>item)))dialog.close();
  else notice.textContent='No se añadieron las partidas. Revisa las referencias o vuelve a buscar.';
 };
 })();
