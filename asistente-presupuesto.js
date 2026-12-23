@@ -5,7 +5,7 @@ const compact=s=>normalize(s).replace(/[^a-z0-9]/g,'');
 const words={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};
 const number='(?:\\d{1,3}|'+Object.keys(words).join('|')+')';
 const start='alarmas?\\b|(?:sistemas?|equipos?)\\s+de\\s+alarma\\b|central|grabador|nvr\\b|camara|detector|sensor|foto\\s*detector|hub|domo|turret|bullet|motion|door|contacto|sirena|teclado|keypad|home\\s*siren|fire\\s*protect|disco|bateria|pila|switch|fuente|inyector|router|sai\\b|tarjeta|soporte|extensor|referencia';
-const boundary=new RegExp('\\s*[+;,\\n]\\s*|\\s+(?:y\\s+|con\\s+(?!tarjetas?\\s+(?:micro\\s*)?sd\\b))(?=(?:(?:'+number+')\\s+(?:(?:uds?\\.?|unidades?)\\s+(?:de\\s+)?)?|\\d+\\s*[x×]\\s*)?(?:'+start+')|'+number+'\\s+(?!(?:canales?|mpx?|megapixels?|puertos?|vatios?|mm|dias?|v|w|tb|gb|teras?|terabytes?|gigas?|gigabytes?|mbps|mbit/s|fps|fotogramas?)\\b)[a-z])');
+const boundary=new RegExp('\\s*(?:(?<!\\bpoe)(?<!\\bpoe\\+)\\+|[;,\\n])\\s*|\\s+(?:y\\s+|con\\s+(?!tarjetas?\\s+(?:micro\\s*)?sd\\b))(?=(?:(?:'+number+')\\s+(?:(?:uds?\\.?|unidades?)\\s+(?:de\\s+)?)?|\\d+\\s*[x×]\\s*)?(?:'+start+')|'+number+'\\s+(?!(?:canales?|mpx?|megapixels?|puertos?|vatios?|mm|dias?|v|w|tb|gb|teras?|terabytes?|gigas?|gigabytes?|mbps|mbit/s|fps|fotogramas?)\\b)[a-z])');
 const qtyRx=new RegExp('^('+number+')\\s+');
 const data=[];
 const rankStock={available:0,low:1,unknown:2,unavailable:3};
@@ -123,15 +123,58 @@ function readClauseQuantity(clause){
 function poePortCount(product){
  const description=normalize(product?.description);
  if(/\b(?:sin poe|no poe|sin puertos? poe|0\s+puertos? poe)\b/.test(description))return 0;
- const count=/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\b/.exec(description);
- return count?Number(count[1]):null;
+ const counts=[...description.matchAll(/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\b\+{0,2}/g)].filter(m=>!/^\s+(?:de\s+)?(?:entrada\b|in\b|uplink\b)/.test(description.slice(m.index+m[0].length)));
+ const distinct=[...new Set(counts.map(m=>Number(m[1])))];
+ return distinct.length===1?distinct[0]:null;
 }
 // Gigabit on the uplink is not gigabit on the powered ports.
 function gigabitPoe(product){
  const text=normalize(product?.description);
- return /\b\d{1,2}\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\+?\s+(?:de\s+)?(?:10\s*\/\s*100\s*\/\s*1000(?:\s*mbps)?|gigabit|1\s*gbps)\b/.test(text);
+ const wanted=poePortCount(product);
+ return wanted!==null&&wanted>0&&[...text.matchAll(/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\+{0,2}\s+(?:de\s+)?(?:10\s*\/\s*100\s*\/\s*1000(?:\s*mbps)?|gigabit|1\s*gbps)\b/g)].some(m=>Number(m[1])===wanted&&!/^\s+(?:de\s+)?(?:entrada\b|in\b|uplink\b)/.test(text.slice(m.index+m[0].length)));
 }
 const isPoeSwitch=p=>/^(?:switch|conmutador)\b/.test(normalize(p?.description))&&poePortCount(p)!==0&&/\bpoe\b/.test(normalize(p?.description));
+
+function switchTopology(term){
+ const input=/\b(?:sin (?:enchufe|toma de corriente|alimentacion local)|alimentad(?:[oa]s?|or) (?:por|mediante|desde)\s+(?:poe(?:\+{1,2})?|802\.3(?:af|at|bt))|(?:entrada|alimentacion)\s+poe(?:\+{1,2})?)/.test(term);
+ const tier=/\b(?:\d{1,2}\s+puertos?\s+(?:rj45\s+)?|switch\s+(?:de\s+)?)poe(\+{1,2})(?!\+)/.exec(term)?.[1];
+ const long=/\b(?:a|hasta|de|tiradas? de)\s+(\d{2,4})\s*(?:m\b|metros?\b)/.exec(term)?.[1];
+ const longRun=Number(long)>100;
+ return {input,tier,longRun,meters:Number(long)||0};
+}
+function poweredPoeInput(product){
+ const d=normalize(product?.description);
+ if(/\b(?:sin|no admite)\s+entrada\s+poe\b/.test(d))return false;
+ return /\b(?:puerto\s+poe\+{0,2}\s+(?:de\s+)?entrada|poe\+{0,2}\s+in\b|entrada\s+poe\+{0,2}|alimentacion\s+(?:mediante|por)\s+poe\+{0,2})/.test(d);
+}
+function outputTier(product,tier){
+ const d=normalize(product?.description);
+ // The number describes output sockets, never a single PoE input or uplink.
+ const advertised=/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?poe(\+{1,2})(?!\+)(?!\s+(?:de\s+)?(?:entrada|in\b))/.exec(d);
+ return Boolean(advertised&&Number(advertised[1])===poePortCount(product)&&advertised[2].length>=tier.length);
+}
+function switchTopologyHold(part,product){
+ if(part.kind!=='switch-poe'||!product)return '';
+ const facts=switchTopology(part.term), d=normalize(product.description);
+ if(facts.longRun){
+  const requiresGiga=/\b(?:gigas?|gigabit|1\s*gbps|1000\s*mbps)\b/.test(part.term);
+  const extendSlow=/\b(?:extend|modo extendido)\b[^.;]{0,80}\b10\s*mbps\b/.test(d);
+  if(requiresGiga&&extendSlow)return 'El modo extendido de esta referencia baja a 10 Mbps. Confirma si necesitas gigabit en cada tirada de '+facts.meters+' m o solo en el enlace de red.';
+  return 'Confirma alcance, velocidad y puertos utilizables en las tiradas de '+facts.meters+' m; no basta con el número de puertos PoE.';
+ }
+ if(facts.input||poweredPoeInput(product)){
+  const feed=/\b(?:alimentad(?:[oa]s?|or) (?:por|mediante|desde)|entrada)\s+(poe\+{1,2}|802\.3(?:af|at|bt))(?!\+)/.exec(part.term)?.[1];
+  const need=/\b(\d{1,4}(?:[.,]\d+)?)\s*w\s+(?:de\s+)?salida\b/.exec(part.term)?.[1];
+  const type=feed==='poe+'?'at':feed?.startsWith('802.3')?feed.slice(5):null;
+  if(need&&['af','at'].includes(type)){
+   const exact=new RegExp(String.raw`\bpresupuesto poe de salida con entrada 802\.3`+type+String.raw`\s*:\s*(\d{1,3}(?:[.,]\d+)?)\s*w\b`,'g');
+   const values=[...d.matchAll(exact)].map(m=>Number(m[1].replace(',','.'))), watts=Number(need.replace(',','.'));
+   if(values.length===1&&values[0]>0&&watts>values[0])return 'No cumple: '+watts+' W solicitados frente a '+values[0]+' W de salida documentados con esa entrada PoE.';
+  }
+  return 'Confirma el equipo que alimentará el switch por PoE, su estándar y la potencia disponible en las salidas antes de añadir.';
+ }
+ return '';
+}
 
 const fireTerms={humo:/\b(?:humo|smoke)\b/,calor:/\b(?:calor|temperatura|heat|termovelocimetric\w*)\b/,co:/\b(?:co|monoxido(?: de carbono)?)\b/};
 const fireNames={humo:'humo',calor:'calor',co:'CO'};
@@ -273,8 +316,9 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  else if(/^switch\b/.test(term)&&/\bpoe\b/.test(term)){
   kind='switch-poe';title='Switch PoE';
   const ports=/\b(\d{1,2})\s+puertos?\b/.exec(term)?.[1];
-  const giga=/\b(?:giga|gigabit|gigabit ethernet|1\s*gbps|1000\s*mbps)\b/.test(term);
-  candidates=source.filter(p=>isProduct(p)&&isPoeSwitch(p)&&(!ports||poePortCount(p)===Number(ports))&&(!giga||gigabitPoe(p)));
+  const giga=/\b(?:gigas?|gigabit|gigabit ethernet|1\s*gbps|1000\s*mbps)\b/.test(term);
+  const topology=switchTopology(term);
+  candidates=source.filter(p=>isProduct(p)&&isPoeSwitch(p)&&(!ports||poePortCount(p)===Number(ports))&&(!giga||gigabitPoe(p))&&(!topology.tier||outputTier(p,topology.tier))&&(!topology.input||poweredPoeInput(p)));
   if(!candidates.length)pending='No hay un switch con los puertos PoE'+(giga?' gigabit':'')+' pedidos confirmados en el catálogo.';
  }
  else if(storage?.disk){
@@ -591,7 +635,8 @@ function parse(text,source=data,correct=true){
   if(scope)clause=clause.replace(/\s+(?:en total|extras?|adicionales?|m[aá]s)$/,'');
   if(alarmContext){
    const q=qtyRx.exec(clause),prefix=q?q[0]:'',term=clause.slice(prefix.length);
-   if(/^volumetricos?$/.test(term))clause=prefix+'detectores de movimiento';
+   const volume=/^volumetricos?(?: (?:para |de )?(dentro|fuera|interior(?:es)?|exterior(?:es)?))?$/.exec(term);
+   if(volume)clause=prefix+'detectores de movimiento'+(volume[1]?(/^(?:fuera|exterior)/.test(volume[1])?' exterior':' interior'):'');
    else if(/^(?:de )?(?:puertas?|ventanas?)(?:\s+con\s+(?:vibracion(?:es)?|impacto(?:s)?|golpes?))?$/.test(term))
     clause=prefix+'detector '+(term.startsWith('de ')?term:'de '+term);
   }
@@ -991,6 +1036,7 @@ function refresh(){
   else poeNotice='Confirma los puertos PoE utilizables y la potencia antes de añadir.';
  }
  if(allocation)poeNotice=allocation;
+ if(!poeNotice)poeNotice=switches.map(s=>switchTopologyHold(s.part,chosen(s))).find(Boolean)||'';
  const events=recorderEventReview(rec,quoteText,input.value);
  const videoRate=videoRateReview(rec,nvrs.reduce((n,r)=>n+r.qty,0),input.value);
  const retention=retentionReview(all.filter(Boolean),input.value);
