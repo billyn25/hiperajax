@@ -1,0 +1,155 @@
+(function(){
+'use strict';
+// Datos del catálogo, requisitos y relaciones dirigidas. Sin red ni escrituras de presupuestos.
+const norm=v=>String(v??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim();
+const ref=v=>String(v??'').trim().toUpperCase();
+const stockRank={available:0,low:1,unknown:2,unavailable:3};
+const definitions=[
+ ['kind', [
+  ['box',/^(?:caja (?:de )?conexiones|junction box)\b/], ['mount',/^(?:soporte|bracket|wall mount)\b/],
+  ['battery',/^(?:pila|bateria)\b/],['door',/^(?:contacto magnetico|detector de apertura)\b/],
+  ['photo',/^(?:foto\s*detector|detector de movimiento con foto)\b/],['movement',/^detector de movimiento\b/],
+  ['disk',/^(?:disco duro|hdd|ssd|disco ssd)\b/],['camera',/^camara(?: ip)?\b/],
+  ['panel',/^central (?:de alarma|receptora)\b/],['nvr',/^(?:grabador|nvr)\b/],['switch',/^(?:switch|conmutador)\b/]
+ ]],
+ ['shape',[['bullet',/^camara(?: ip)? bullet\b/],['turret',/^camara(?: ip)? turret\b/],['dome',/^camara(?: ip)? domo\b/]]],
+ ['color',[['white',/\bcolor blanc[oa]\b/],['black',/\bcolor negr[oa]\b/]]],
+ ['zone',[['outdoor',/\b(?:detector|camara)\b[^-]{0,40}\bexterior\b/],['indoor',/\b(?:detector|camara)\b[^-]{0,40}\binterior\b/]]],
+ ['lens',[['varifocal',/\b(?:lente|optica) varifocal\b/],['fixed',/\b(?:lente|optica) fija\b/]]]
+];
+const numeric=[
+ ['mp',/\b(\d+)\s*(?:mpx?|megapixels?)\b/],['channels',/\b(\d+)\s*canales\b/]
+];
+const fact=(value,field,evidence)=>Object.freeze({value,field,evidence});
+const exactLinks=row=>[...new Set(String(row.related_products??'').split(/[,;|]+/).map(ref).filter(Boolean))];
+function normalize(row,scope,facets,readLinks=exactLinks) {
+ const sku=ref(row.ref??row.name),d=norm(row.description??row.short_description),f={};
+ for(const [key,options] of definitions){
+   // Product identity is ordered: an accessory that names a camera is still an accessory.
+   const hits=options.flatMap(([value,rx])=>{const m=d.match(rx);return m?[fact(value,'description',m[0])]:[]});
+   if(key==='kind' && hits.length) f[key]=hits[0]; else if(hits.length===1) f[key]=hits[0];
+ }
+ // The supplier's own family establishes product identity before description matching.
+ const productFamily=norm(row.family);
+ const blockedFamily=productFamily==='baterias y pilas'?'battery':productFamily==='repuestos'?'spare':productFamily==='accesorios'&&!['box','mount'].includes(f.kind?.value)?'accessory':null;
+ if(blockedFamily)f.kind=fact(blockedFamily,'family',String(row.family));
+ const identityProfiles=[
+   ['door',/^AJ-DOORPROTECT(?:PLUS)?-[BW]$/],
+   ['movement',/^AJ-(?:MOTIONPROTECT(?:PLUS)?|OUTDOORPROTECT)-[BW]$/],
+   ['curtain',/^AJ-(?:CURTAINPROTECT|DUALCURTAINOUTDOOR)-[BW]$/],
+   ['glass',/^AJ-GLASSPROTECT-[BW]$/],
+   ['water',/^AJ-LEAKSPROTECT-[BW]$/],
+   ['fire',/^AJ-FIREPROTECT(?:PLUS|2(?:-[A-Z0-9]+)*)?-[BW]$/],
+   ['photo',/^AJ-(?:MOTIONCAM|CURTAINCAM)(?:OUTDOOR)?(?:-HDR)?(?:-PHOD)?-[BW]$/],
+   ['combi',/^AJ-COMBIPROTECT-[BW]$/],
+   ['panel',/^AJ-HUB(?:2(?:-2G|-4G)?|2PLUS|PLUS|BP(?:-V2)?)?-[BW]$/],
+   ['camera',/^AJ-(?:BULLETCAM|TURRETCAM|DOMECAM)-[0-9].*-[BW]$/]
+ ];
+ for(const [kind,rx] of identityProfiles){
+  if(rx.test(sku)&&norm(row.brand).startsWith('ajax')&&!blockedFamily&&!['box','mount','battery','spare','accessory'].includes(f.kind?.value)){
+   f.kind=fact(kind,'ref',sku);break;
+  }
+ }
+ // Keypads live in the supplier's Accessory family. Identify the actual product, not
+ // a cover, battery, card or another product whose description merely names a keyboard.
+ if(productFamily==='accesorios'&&norm(row.brand).startsWith('ajax')&&
+    /^AJ-KEYPAD(?:PLUS|COMBI|TOUCHSCREEN|OUTDOOR)?-(?:B|W|GRA)$/.test(sku)&&
+    /^(?:ajax )?(?:teclado|keypad)\b/.test(d)){
+   f.kind=fact('keypad','ref/description',sku);
+   const reader=/\b(?:rfid|desfire|tags?|llaveros?)\b/.test(d);
+   if(reader||/^AJ-KEYPAD-[BW]$/.test(sku))f.contactless=fact(reader,'description',reader?'RFID/DESFire/Tag':'código');
+   if(/\bsirena (?:incorporada|integrada)\b/.test(d))f.integratedSiren=fact(true,'description','sirena incorporada/integrada');
+   if(/\b(?:uso interior|para (?:uso )?interior)\b/.test(d)||/^AJ-KEYPAD(?:PLUS|COMBI|TOUCHSCREEN)?-[BW]$/.test(sku))f.zone=fact('indoor','ref/description',sku);
+   if(/^AJ-KEYPADOUTDOOR-/.test(sku))f.zone=fact('outdoor','ref/description',sku);
+ }
+ if(f.kind?.value==='movement'){
+  if(/^AJ-MOTIONPROTECT(?:PLUS)?-[BW]$/.test(sku)){
+    f.zone=fact('indoor','ref',sku);
+    f.dual=fact(/PLUS-/.test(sku),'ref/description',sku);
+  }else if(/^AJ-OUTDOORPROTECT-[BW]$/.test(sku))f.zone=fact('outdoor','ref',sku);
+ }
+ if(f.kind?.value==='panel'&&/^AJ-HUBBP/.test(sku))f.autonomous=fact(true,'ref',sku);
+ if(f.kind?.value==='panel'&&/^AJ-HUB(?:2(?:-2G|-4G)?|2PLUS|PLUS)?-[BW]$/.test(sku))f.autonomous=fact(false,'ref',sku);
+ if(f.kind?.value==='camera'){
+  const shape=/^AJ-(BULLET|TURRET|DOME)CAM/.exec(sku);
+  if(shape&&!f.shape)f.shape=fact(({BULLET:'bullet',TURRET:'turret',DOME:'dome'})[shape[1]],'ref',sku);
+ }
+ if(f.kind?.value==='door'&&/^AJ-DOORPROTECTPLUS-/.test(sku))f.vibration=fact(true,'ref',sku);
+ if(f.kind?.value==='door'&&/^AJ-DOORPROTECT-[BW]$/.test(sku))f.vibration=fact(false,'ref',sku);
+ for(const [key,rx] of numeric){const m=d.match(rx);if(m) f[key]=fact(Number(m[1]),'description',m[0]);}
+ if(/^AJ-/i.test(sku)&&norm(row.brand).startsWith('ajax')&&/-[BW]$/.test(sku)){
+   const value=sku.endsWith('-W')?'white':'black';
+   if(f.color&&f.color.value!==value) delete f.color;
+   else f.color=fact(value,'ref',sku.slice(-2));
+ }
+ if(f.kind?.value==='disk'&&facets){const info=facets.diskItem(row);if(info.capacity)f.capacityGB=fact(info.capacity,'description',String(row.description));if(info.type)f.diskType=fact(info.type,'description',String(row.description));}
+ if(f.kind?.value==='photo'&&facets&&facets.item(row).demand)f.photoOnDemand=fact(true,'ref/description','PhOD / foto bajo demanda');
+ if(f.kind?.value==='door'&&/\b(?:vibracion|impacto|inclinacion)\b/.test(d))f.vibration=fact(true,'description','vibración/impacto/inclinación');
+ if(f.kind?.value==='panel'&&/\b4g\b/.test(d))f.mobile=fact('4g','description','4G');
+ else if(f.kind?.value==='panel'&&/\b(?:2g|gprs)\b/.test(d))f.mobile=fact('2g','description','2G/GPRS');
+ return Object.freeze({sku,scope,brand:row.brand,pvp:Number(row.pvp),stock:row.stock??'unknown',variant:/^AJ-.*-[BW]$/.test(sku)?sku.slice(0,-2):sku,facts:Object.freeze(f),links:Object.freeze([...new Set(readLinks(row).map(ref).filter(Boolean))])});
+}
+function compile(rows,scope,facets,policy={}){
+ if(!['supplier','explorer'].includes(scope))throw Error('Explicit scope required');
+ const index=new Map(),duplicates=new Set();
+ for(const r of rows){const p=normalize(r,scope,facets,policy.readLinks);if(!p.sku)continue;if(index.has(p.sku))duplicates.add(p.sku);else index.set(p.sku,p);}
+ return Object.freeze({scope,checkRelation:policy.checkRelation??(()=>null),records:Object.freeze([...index.values()].filter(p=>!duplicates.has(p.sku))),get:r=>duplicates.has(ref(r))?null:index.get(ref(r))??null,duplicates:Object.freeze([...duplicates])});
+}
+const read=(p,key)=>key==='sku'?fact(p.sku,'ref',p.sku):p.facts[key];
+function meets(p,c){
+ const f=read(p,c.field);if(!f)return {state:'unknown',...c};
+ const ok=c.op==='eq'?f.value===c.value:c.op==='gte'?typeof f.value==='number'&&f.value>=c.value:c.op==='oneOf'?c.value.includes(f.value):false;
+ return {state:ok?'pass':'reject',...c,proof:f};
+}
+function solve(cat,request){
+ if(!Number.isInteger(request.qty)||request.qty<1||request.qty>99)return {state:'question',reason:'cantidad'};
+ let unknown=[],accepted=[];
+ for(const p of cat.records){
+   if(request.ref&&p.sku!==ref(request.ref))continue;
+   if(!Number.isFinite(p.pvp)||p.pvp<=0||p.stock==='unavailable')continue;
+   const results=(request.constraints??[]).map(c=>meets(p,c));
+   if(results.some(r=>r.state==='reject'))continue;
+   const candidate={product:p,proof:results};
+   (results.some(r=>r.state==='unknown')?unknown:accepted).push(candidate);
+ }
+ accepted.sort((a,b)=>(stockRank[a.product.stock]??2)-(stockRank[b.product.stock]??2)||a.product.sku.localeCompare(b.product.sku));
+ let choice=null;
+ if(request.ref&&accepted.length===1)choice=accepted[0];
+ else if(accepted.length===1&&!unknown.length)choice=accepted[0];
+ else if(accepted.length>1&&!unknown.length&&new Set(accepted.map(a=>a.product.variant)).size===1){
+   const bestStock=stockRank[accepted[0].product.stock];
+   const sameStock=accepted.filter(a=>stockRank[a.product.stock]===bestStock);
+   choice=sameStock.find(a=>a.product.facts.color?.value==='white')??(sameStock.length===1?sameStock[0]:null);
+ }
+ return {state:choice?'selected':accepted.length||unknown.length?'question':'no-match',choice,accepted,unknown,qty:request.qty};
+}
+function accessories(cat,cameraRef,role){
+ const parent=cat.get(cameraRef);if(!parent||parent.facts.kind?.value!=='camera')return {accepted:[],unresolved:['camera'],conflicts:[]};
+ const accepted=[],unresolved=[],conflicts=[];
+ for(const sku of parent.links){
+   const p=cat.get(sku);if(!p){unresolved.push(sku);continue;}
+   const kind=p.facts.kind?.value;
+   if(!kind){unresolved.push(sku);continue;}
+   if(!['box','mount'].includes(kind)||(role!=='either'&&role!==kind))continue;
+   // Model-specific knowledge is an injected policy, not part of the generic link traversal.
+   const conflict=cat.checkRelation(parent,p);
+   if(conflict){conflicts.push({sku,source:parent.sku,reason:conflict});continue;}
+   if(!Number.isFinite(p.pvp)||p.pvp<=0){unresolved.push(sku);continue;}
+   accepted.push({product:p,status:p.stock==='unavailable'?'unavailable':'candidate',proof:{field:'related_products',source:parent.sku,target:sku,scope:cat.scope}});
+ }
+ return {accepted,unresolved,conflicts};
+}
+function basket(cat,groups){
+ if(cat.scope!=='supplier')throw Error('Quoting requires the supplier scope');
+ return groups.map(g=>{
+  const selected=cat.get(g.camera);
+  if(!selected||!Number.isInteger(g.qty)||g.qty<1||g.qty>99||selected.facts.kind?.value!=='camera'||selected.stock==='unavailable'||!Number.isFinite(selected.pvp)||selected.pvp<=0)return {id:g.id,state:'review'};
+  const a=accessories(cat,g.camera,g.role??'either');
+  const chosen=a.accepted.find(x=>x.product.sku===ref(g.accessory)&&x.status==='candidate');
+  return {id:g.id,state:chosen?'ready':'review',qty:g.qty,camera:selected.sku,accessory:chosen?.product.sku??null,options:a.accepted.map(x=>x.product.sku),conflicts:a.conflicts,total:chosen?g.qty*(Math.round(selected.pvp*100)+Math.round(chosen.product.pvp*100))/100:null};
+ });
+}
+const api={compile,normalize,solve,accessories,basket};
+if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.ajaxKnowledge=api;
+
+})();

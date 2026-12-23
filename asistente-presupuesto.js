@@ -1,5 +1,13 @@
 (function(){
 'use strict';
+const semanticEngine=typeof module!=='undefined'&&module.exports?require('./asistente-motor.js'):globalThis.ajaxAssistantEngine;
+const engines=new WeakMap();
+function engineFor(source){
+ // Each search receives a fresh supplier snapshot; no fixture, merged catalogue or persistent product data.
+ let engine=engines.get(source);
+ if(!engine){engine=semanticEngine.createEngine(source,globalThis.ajaxFacetas);engines.set(source,engine);}
+ return engine;
+}
 const normalize=s=>String(s??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
 const compact=s=>normalize(s).replace(/[^a-z0-9]/g,'');
 const words={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};
@@ -532,7 +540,7 @@ const detachedResolution=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*`+rateNumb
 const inboundRequest=()=>new RegExp(String.raw`(?:(al menos|minimo(?: de)?|mas de|hasta)\s+)?(`+rateNumber+String.raw`)\s*(?:mbps|mbit\s*\/\s*s)\s+(?:de\s+)?(?:entrada|entrantes?|de ancho de banda entrante)\b`,'g');
 const retentionPattern=()=>/\b(?:(?:(?:para\s+)?grabar\s+(?:durante\s+)?|(?:guardar|conservar)\s+)(\d{1,3})\s+dias?(?:\s+(?:seguidos|continuos|ininterrumpidos))?|(\d{1,3})\s+dias?\s+de\s+(?:grabacion|retencion|archivo)(?:\s+(?:continua|continuo|por eventos?))?)\b/g;
 function parse(text,source=data,correct=true){
- const cleaned=pastedRequest(text);
+ const cleaned=pastedRequest(engineFor(source).normalizeText(String(text??'')));
  let corrected=normalize(String(correct?interpret(cleaned,source).text:cleaned).replace(/\n/g,' ; '));
  // Correct only these words at a product boundary, not text inside a reference.
  corrected=corrected.replace(/\bconm(?=\s+\d{1,3}\s+camaras?\b)/g,'con')
@@ -670,12 +678,12 @@ function parse(text,source=data,correct=true){
  const cameras=cameraParts.reduce((a,x)=>a+x.qty,0);
  const rec=result.find(x=>x.kind==='grabador');
  if(rec&&recParts.length===1&&rec.channels&&cameras>rec.qty*rec.channels){rec.choices=[];rec.pending='La cantidad de cámaras supera los canales del grabador.';}
- return result;
+ return engineFor(source).resolveBasket(result.map(p=>engineFor(source).annotate(p,source)));
 }
 
 // A clarification is a single alarm-detector line, not a second order.
 const detectorEditKinds=new Set(['detector-ambiguo','apertura','movimiento','foto','combi-alarma','inundacion','cortina','cristal','humo']);
-function clarifyDetector(previous,answer,source,currentQty){
+function clarifyDetector(previous,answer,source,currentQty,selected){
  if(!detectorEditKinds.has(previous?.kind)||previous.scope)return {error:'Corrige esta petición en el texto principal.'};
  let text=normalize(answer).replace(requestLead,'').trim();
  if(!text)return {error:'Escribe qué debe detectar.'};
@@ -684,17 +692,21 @@ function clarifyDetector(previous,answer,source,currentQty){
  text=explicit.text;const q=qtyRx.exec(text),qty=q?(words[q[1]]??Number(q[1])):currentQty;
  if(!Number.isInteger(qty)||qty<1||qty>99)return {error:'Confirma las unidades.'};
  let body=q?text.slice(q[0].length):text;
- if(/^(?:de |para )?(?:puertas?|ventanas?|apertura|cortina|movimiento|humo|calor|inundacion|fuga de agua|rotura de cristal)\b/.test(body))body='detector de '+body.replace(/^(?:de |para )/,'');
+ const change=engineFor(source).refineDetector(previous,body,selected);
+ if(change?.error)return {error:change.error};
+ if(change?.text)body=change.text;
+ else if(/^(?:de |para )?(?:puertas?|ventanas?|apertura|cortina|movimiento|humo|calor|inundacion|fuga de agua|rotura de cristal)\b/.test(body))body='detector de '+body.replace(/^(?:de |para )/,'');
  else if(/^(?:con )?(?:foto|fotos|camara)\b/.test(body))body='detector con '+body.replace(/^con /,'');
  else if(/^volumetricos?\b/.test(body))body=body.replace(/^volumetricos?\b/,'detector de movimiento').replace(/\bpara dentro\b/,'interior').replace(/\bpara fuera\b/,'exterior');
- if(previous.kind==='detector-ambiguo'){
+ if(previous.kind==='detector-ambiguo'&&!change?.text){
   const qualifiers=previous.term.replace(/^(?:detectores?|sensores?)\b/,'').replace(/\bpara\s+(?:(?:el|la)\s+)?(?:portal|garaje|entrada|nave|local|casa|vivienda)\b/,'').trim();
   if(qualifiers)body+=' '+qualifiers;
  }
- const parts=parse(qty+' '+body,source);
+ const parts=parse(qty+' '+body,source,!change?.text);
  if(parts.length!==1||!detectorEditKinds.has(parts[0].kind)||parts[0].scope||parts[0].kind==='detector-ambiguo')return {error:'Indica una sola función: apertura, movimiento, foto, humo, cortina, cristal o agua.'};
- if(!parts[0].choices.length)return {error:parts[0].pending||'No hay coincidencia verificada.'};
- return {part:parts[0]};
+ const part=change?.text?engineFor(source).verifyCorrection(parts[0],change):parts[0];
+ if(!part.choices.length)return {error:part.pending||'No hay coincidencia verificada.'};
+ return {part};
 }
 
 // A central correction cannot add a kit or change another detector line.
@@ -750,6 +762,7 @@ function clarifyCentral(previous,answer,source,currentQty,needsPhoto=false){
 const documentedKit='AJ-HUB2KIT4G-DP-PHOD-W', documentedKitDetector='AJ-MOTIONCAM-HDR-PHOD-W';
 const documentedPanels=new Set(['AJ-HUB-W','AJ-HUB2-4G-W',documentedKit]);
 function checkBundle(lines){
+ if(lines.some(x=>/^AJ-HUB-[BW]$/.test(x.ref))&&lines.some(x=>/^AJ-KEYPAD(?:PLUS|COMBI|TOUCHSCREEN|OUTDOOR)-(?:B|W|GRA)$/.test(x.ref)))return {error:'El Hub original 2G no admite este teclado con lector. Elige Hub 2 compatible.'};
  const panels=lines.filter(x=>documentedPanels.has(x.ref));
  if(panels.length!==1||panels[0].qty!==1)return {lines};
  const panel=panels[0];
@@ -805,7 +818,7 @@ function boxes(camera,source,request='caja'){
   return [{...b,exactRelation:true,match:(mount?'Soporte de montaje':'Caja de conexiones')+' · relacionado con '+camera.ref+' en el CSV'}];
  }).sort((a,b)=>(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector,clarifyCentral};
+if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector,clarifyCentral,readInstalled,installedConstraint};
 
 if(typeof document==='undefined')return;
 const $=id=>document.getElementById('hxaDraft'+id);
@@ -856,10 +869,13 @@ function installedConstraint(owned,query,items,cameras,newRecorders){
  const photoDevices=items.filter(x=>x.ref===documentedKitDetector||/^AJ-MOTIONCAM/i.test(x.ref)&&facetas?.item(x).photo);
  const hubs=owned.filter(x=>/\b(?:central(?:es)?|hub)\b/.test(x)||/\baj-hub/.test(x));
  if(photoDevices.length&&hubs.length){
-  if(hubs.length!==1||items.some(x=>documentedPanels.has(x.ref)||/^AJ-HUB(?:-|2-|PLUS-)/.test(x.ref)))
+  const installedRefs=hubs.flatMap(h=>Array.from(h.matchAll(/(?<![a-z0-9-])aj-hub(?:2(?:-4g)?|2plus|plus|bp(?:-v2)?)?-[bw](?![a-z0-9-])/g),m=>m[0]));
+  const pluralHubs=hubs.some(h=>/\b(?:dos|tres|cuatro|[2-9])\s+(?:hubs?|centrales)\b|\b(?:hubs|centrales)\b/.test(h));
+  if(hubs.length!==1||installedRefs.length>1||pluralHubs||items.some(x=>documentedPanels.has(x.ref)||/^AJ-HUB(?:-|2-|PLUS-)/.test(x.ref)))
    return 'Indica con qué central se usarán los detectores con foto.';
   if(/(?<![a-z0-9-])aj-hub-[bw](?![a-z0-9-])/.test(hubs[0]))return 'El Hub original que ya tienes no admite ese MotionCam.';
   if(photoDevices.some(x=>x.ref!==documentedKitDetector))return 'Confirma la compatibilidad del detector con la central instalada antes de añadir.';
+  if(/(?<![a-z0-9-])aj-hub2-[bw](?![a-z0-9-])/.test(hubs[0]))return 'Hub 2 2G identificado. Comprueba la versión de firmware y la compatibilidad con MotionCam HDR PhOD antes de añadir.';
   if(!/(?<![a-z0-9-])aj-hub2-4g-[bw](?![a-z0-9-])/.test(hubs[0]))return 'Confirma el modelo de la central instalada antes de añadir los detectores con foto.';
  }
  return '';
@@ -1131,7 +1147,7 @@ function detectorClarifier(s){
  if(!state.includes(s)||!detectorEditKinds.has(s.part.kind)||s.part.scope)return;
  const unknown=s.part.kind==='detector-ambiguo';
  const box=el('details',undefined,'hxad-clarification'),summary=el('summary',unknown?'Responder a la pregunta':'Corregir partida');
- const field=el('input');field.type='text';field.placeholder=unknown?'Ej. de puerta con vibración':'Ej. detector con foto bajo demanda';field.setAttribute('aria-label',unknown?'Qué quieres detectar':'Nueva descripción del detector');
+ const field=el('input');field.type='text';field.placeholder=unknown?'Ej. de puerta con vibración':'Ej. bajo demanda, negro, exterior';field.setAttribute('aria-label',unknown?'Qué quieres detectar':'Nueva descripción del detector');
  const label=el('label');label.append(el('span',unknown?'¿Qué quieres detectar?':'Describe cómo debe quedar esta partida.'),field);
  const btn=el('button','Aplicar');btn.type='button';btn.className='hxad-primary';
  const cancel=el('button','Cancelar');cancel.type='button';
@@ -1141,7 +1157,7 @@ function detectorClarifier(s){
  cancel.onclick=()=>{field.value='';s.correctionPending=false;box.open=false;msg.textContent='';refresh();summary.focus();};
  function apply(){
   const current=s.qty?units(s):s.part.qty;
-  const changed=clarifyDetector(s.part,field.value,source,current);
+  const changed=clarifyDetector(s.part,field.value,source,current,chosen(s));
   if(changed.error){msg.textContent=changed.error;s.correctionPending=true;refresh();return;}
   s.part=changed.part;s.correctionPending=false;pins.delete(s.key);draw(s);refresh();s.select?.focus();
  }
@@ -1203,7 +1219,7 @@ function draw(s){
    const filters=el('div',undefined,'hxad-facets');
    for(const option of p.options){
     const button=el('button',option.short);button.type='button';
-    button.onclick=()=>{const v=pick(option.query+' '+p.term.replace(/^(?:detectores?|sensores?)\b/,''),source);s.part={...v,qty:p.qty};s.correctionPending=false;draw(s);refresh();};filters.append(button);
+    button.onclick=()=>{const v=pick(option.query+' '+p.term.replace(/^(?:detectores?|sensores?)\b/,''),source);s.part=engineFor(source).annotate({...v,qty:p.qty},source);s.correctionPending=false;draw(s);refresh();};filters.append(button);
    }
    card.append(filters);
   }
