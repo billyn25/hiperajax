@@ -697,6 +697,56 @@ function clarifyDetector(previous,answer,source,currentQty){
  return {part:parts[0]};
 }
 
+// A central correction cannot add a kit or change another detector line.
+function isPanelProduct(product){return Boolean(product&&/\bcentrales\b/.test(normalize(product.family))&&/^central\s+(?:receptora|de alarma)/.test(normalize(product.description)));}
+function centralEditPart(part){return Boolean(part&&!part.scope&&(part.kind==='central'||part.kind==='referencia'&&part.choices.length===1&&isPanelProduct(part.choices[0])));}
+function clarifyCentral(previous,answer,source,currentQty,needsPhoto=false){
+ if(!centralEditPart(previous)||!Number.isInteger(currentQty)||currentQty<1||currentQty>99)return {error:'Corrige esta petición en el texto principal.'};
+ let body=normalize(answer).replace(requestLead,'').trim();
+ if(!body)return {error:'Indica el modelo o si necesitas 2G o 4G.'};
+ if(/[€;\n]/.test(String(answer))||/\b(?:euros?|precio|presupuesto|maximo|tope|total|extra|adicionales?|kit|pack)\b/.test(body))return {error:'Describe solo esta central. Los kits, importes y otros equipos se revisan en el texto principal.'};
+ const explicit=readClauseQuantity(body);if(explicit.quantityIssue)return {error:'Confirma las unidades en el selector.'};
+ body=explicit.text;const q=qtyRx.exec(body);if(q){if((words[q[1]]??Number(q[1]))!==currentQty)return {error:'Cambia las unidades de la central en su casilla.'};body=body.slice(q[0].length);}
+ const priorBrands=new Set(previous.choices.map(p=>normalize(p.brand)).filter(Boolean));
+ const previousBrand=normalize(previous.brand||(priorBrands.size===1?[...priorBrands][0]:''));
+ const colour=colourConstraint(previous.term||'');
+ const previousColour=colour.value&&!colour.negative?colour.value:previous.kind==='referencia'?ajaxColour(previous.choices[0]):undefined;
+ const answerColour=colourConstraint(body);
+ const hasColour=answerColour.value;
+ if(answerColour.ambiguous||answerColour.negative)return {error:'Confirma el color de la central.'};
+ const simpleColour=/^(?:color )?(?:blanc[oa]|negr[oa])$/.test(body);
+ if(simpleColour){
+  const exact=previous.kind==='referencia'&&previous.choices[0];
+  body=normalize(exact&&ajaxColour(exact)?exact.ref.replace(/-[BW]$/i,'-'+hasColour):String(previous.term||'central').replace(colourToken,'').trim()+' '+(hasColour==='B'?'negra':'blanca'));
+ }
+ // A short answer fills in the missing kind/connectivity, not unspecified material.
+ if(/^(?:de )?(?:2g|4g|gprs)\b/.test(body))body='central de alarma '+body.replace(/^de /,'');
+ else if(/^(?:basica|basico)(?:(?: de)? ajax)?(?: (?:blanc[oa]|negr[oa]))?$/.test(body))body='alarma basica ajax';
+ const photoAnswer=/^(?:con )?(?:foto(?:s)?(?: bajo demanda| a demanda)?|phod)$/i.test(body);
+ if(photoAnswer)body='hub 2';
+ if(/^(?:sin luz|sin corriente|sin electricidad|autonoma)$/.test(body))body='central '+body;
+ if(!/^(?:central(?:es)?|hub(?:\s*2(?:\s*plus)?)?|hubplus|alarma(?:s)?|aj-hub[a-z0-9-]+$)/.test(body))return {error:'Indica central básica, Hub 2, 2G, 4G o una referencia comprobable.'};
+ if(/\b(?:sin luz|sin corriente|sin electricidad|autonom\w*)\b/.test(body)&&!/^aj-hub[a-z0-9-]+$/i.test(body))return {error:'Indica la referencia de la central autónoma o la alimentación que necesitas. No elegiré una central de red por defecto.'};
+ if(!hasColour&&previousColour&&!/^aj-hub[a-z0-9-]+$/i.test(body)&&!basicAlarmTerm.test(body))body+=' '+(previousColour==='B'?'negra':'blanca');
+ if(previousBrand==='ajax'&&!/\bajax\b/.test(body)&&!/^aj-hub[a-z0-9-]+$/i.test(body)&&!basicAlarmTerm.test(body))body+=' Ajax';
+ const result=parse(currentQty+' '+body,source);
+ if(result.length!==1||!centralEditPart(result[0]))return {error:'Indica solo una central o modelo; los demás equipos se añaden desde el texto principal.'};
+ const part=result[0];
+ const all=part.choices.filter(isPanelProduct);
+ if(!all.length)return {error:part.pending||'No hay una central confirmada con esos requisitos.'};
+ // Known compatible Hub 2 family only when the quote needs photo verification; never silently accept Hub original.
+ if(needsPhoto||photoAnswer||previous.requiresPhotoPanel){
+  part.choices=all.filter(p=>hubPhotoRef.test(p.ref));
+  if(!part.choices.length)return {error:'El Hub original no admite MotionCam. Indica una Hub 2 compatible; no he cambiado los detectores.'};
+ }else part.choices=all;
+ if(photoAnswer||previous.requiresPhotoPanel)part.requiresPhotoPanel=true;
+ if(basicAlarmTerm.test(body)&&(hasColour||previousColour)){part.choices=part.choices.filter(p=>ajaxColour(p)===(hasColour||previousColour));if(!part.choices.length)return {error:'No encontré esa central básica en el color solicitado.'};}
+ const models=new Set(part.choices.map(p=>normalize(p.ref).replace(/-[bw]$/i,'')));
+ // If only the colour varies, the existing white-default rule applies. Different cellular versions are not equivalent.
+ if(models.size>1&&!/\b(?:2g|4g)\b/.test(body)&&part.kind!=='referencia')part.recommend=false;
+ return {part};
+}
+
 const documentedKit='AJ-HUB2KIT4G-DP-PHOD-W', documentedKitDetector='AJ-MOTIONCAM-HDR-PHOD-W';
 const documentedPanels=new Set(['AJ-HUB-W','AJ-HUB2-4G-W',documentedKit]);
 function checkBundle(lines){
@@ -755,7 +805,7 @@ function boxes(camera,source,request='caja'){
   return [{...b,exactRelation:true,match:(mount?'Soporte de montaje':'Caja de conexiones')+' · relacionado con '+camera.ref+' en el CSV'}];
  }).sort((a,b)=>(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector};
+if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector,clarifyCentral};
 
 if(typeof document==='undefined')return;
 const $=id=>document.getElementById('hxaDraft'+id);
@@ -1022,6 +1072,12 @@ function poeSplitReview(raw, cameraRows, rec, recorders, switches){
  return summary+' Puertos suficientes; falta confirmar potencia por puerto y total, estándar PoE y compatibilidad de red.';
 }
 function refresh(){
+ for(const row of state){
+  if(!row.centralQuestion)continue;
+  const q=centralQuestionState(row);
+  row.centralQuestion.summary.textContent=q||'Corregir central';
+  row.centralQuestion.question.textContent=q||'Describe cómo debe quedar esta central.';
+ }
  for(const s of state){if(s.caption){const n=units(s);s.caption.textContent='Referencia · '+(n>0?n+' uds., una por cámara':'una por cámara');}}
  const all=quantities(),ready=all.length>0&&all.every(Boolean);
  const cameraRows=state.filter(s=>s.part.kind==='camara'||/^camaras? ip\b/.test(normalize(chosen(s)?.description)))
@@ -1091,9 +1147,38 @@ function detectorClarifier(s){
  }
  btn.onclick=apply;field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();apply();}});
 }
+function currentPhotoNeed(){return state.some(row=>row.part.kind==='foto'||/^AJ-MOTIONCAM/i.test(chosen(row)?.ref||''));}
+function centralQuestionState(s){
+ const panel=chosen(s), one=state.filter(row=>centralEditPart(row.part)).length===1;
+ const photo=one&&(currentPhotoNeed()||s.part.requiresPhotoPanel);
+ if(!panel)return photo?'¿Qué Hub compatible con detectores de foto necesitas: 2G o 4G?':'¿Qué central necesitas: básica, Hub 2, 2G o 4G?';
+ if(photo&&hubBasicRef.test(panel.ref))return 'El Hub original no admite MotionCam. ¿Quieres una Hub 2 compatible?';
+ return '';
+}
+function centralClarifier(s){
+ if(!state.includes(s)||!centralEditPart(s.part))return;
+ const box=el('details',undefined,'hxad-clarification'),summary=el('summary','Corregir central');
+ const field=el('input');field.type='text';field.placeholder='Ej. Hub 2 4G blanca';field.setAttribute('aria-label','Nueva descripción de la central');
+ const question=el('span','Describe cómo debe quedar esta central.'),label=el('label');label.append(question,field);
+ const btn=el('button','Aplicar');btn.type='button';btn.className='hxad-primary';const cancel=el('button','Cancelar');cancel.type='button';
+ const msg=el('p',undefined,'hxad-note');msg.setAttribute('role','status');
+ box.append(summary,label,btn,cancel,msg);s.card.append(box);
+ s.centralQuestion={summary,question,field};
+ field.addEventListener('input',()=>{s.correctionPending=Boolean(field.value.trim());msg.textContent='';refresh();});
+ cancel.onclick=()=>{field.value='';s.correctionPending=false;box.open=false;msg.textContent='';refresh();summary.focus();};
+ function apply(){
+  const current=s.qty?units(s):s.part.qty;
+  const one=state.filter(row=>centralEditPart(row.part)).length===1;
+  if(!one&&currentPhotoNeed()){msg.textContent='Confirma primero a qué central van los detectores con foto en el texto principal.';s.correctionPending=true;refresh();return;}
+  const changed=clarifyCentral(s.part,field.value,source,current,one&&currentPhotoNeed());
+  if(changed.error){msg.textContent=changed.error;s.correctionPending=true;refresh();return;}
+  s.part=changed.part;s.correctionPending=false;pins.delete(s.key);draw(s);refresh();s.select?.focus();
+ }
+ btn.onclick=apply;field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();apply();}});
+}
 function draw(s){
  const p=s.part,card=s.card;card.replaceChildren();
- s.select=s.qty=s.caption=s.alternativeRows=null;
+ s.select=s.qty=s.caption=s.alternativeRows=s.centralQuestion=null;
  card.className=p.choices.length?'hxad-card hxad-card-ready':'hxad-card hxad-card-pending';
  card.append(el('h3',p.title));
  if(p.alternatives){
@@ -1122,7 +1207,7 @@ function draw(s){
    }
    card.append(filters);
   }
-  detectorClarifier(s);
+  detectorClarifier(s);centralClarifier(s);
   if(p.kind==='grabador'&&p.channels===4){
    const b=el('button','Ver opciones de 8 canales');b.type='button';
    b.onclick=()=>{const v=pick(p.term.replace(/\b(?:4|cuatro)\s+canales?\b/,'8 canales'),source);s.part={...v,qty:p.qty};draw(s);refresh();};card.append(b);
@@ -1176,7 +1261,7 @@ function draw(s){
   refresh();
  };
  updateHint();
- detectorClarifier(s);
+ detectorClarifier(s);centralClarifier(s);
 }
 function updateBoxes(s){
  const v=chosen(s.parent);
