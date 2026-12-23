@@ -112,3 +112,8 @@ body:not(.light-mode) #hxaDraftDialog{--ad-placeholder:#a2b5ac;--ad-entry:#202f2
  #hxaDraftDialog .hxad-avatar{flex-basis:36px;block-size:36px;border-radius:10px}
  #hxaDraftDialog .hxad-avatar svg{width:22px;height:22px}
 }
+#hxaDraftDialog .hxad-clarification{grid-column:1/-1;font-size:13px;margin-top:8px;min-width:0}
+#hxaDraftDialog .hxad-clarification summary{cursor:pointer;color:var(--ad-fg);font-weight:600;min-height:28px;display:list-item}
+#hxaDraftDialog .hxad-clarification label{display:grid;gap:4px;margin:6px 0}
+#hxaDraftDialog .hxad-clarification input{width:100%;box-sizing:border-box;font-size:16px;min-width:0}
+#hxaDraftDialog .hxad-clarification button{margin:4px 6px 4px 0}
