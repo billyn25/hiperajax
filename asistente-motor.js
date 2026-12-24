@@ -17,6 +17,9 @@ const detectorConcepts=['movimiento','apertura','puertas?','ventanas?','cortinas
 const omittedConnector=new RegExp(String.raw`\b(detector(?:es)?|sensor(?:es)?)\s+(`+detectorConcepts.join('|')+String.raw`)\b`,'gi');
 function normalizeText(text){
  return text.replace(/\b(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+(teras?|terabytes?|gigas?|gigabytes?|megap[ií]xeles?|mpx?|canales?)\b/gi,(_,w,u)=>numbers[fold(w)]+' '+u)
+ .replace(/\b(detector(?:es)?|sensor(?:es)?)\s+(?:de\s+)?agua(?=\s*(?:[,;.!?]|$|\by\b|\bblanc[oa]s?\b|\bnegr[oa]s?\b|\bajax\b))/gi,'$1 de inundacion')
+ .replace(/\b(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d{1,2})\s+cortinas?(?=\s+(?:para |de )?(?:fuera|dentro|exterior(?:es)?|interior(?:es)?)\b)/gi,'$1 detectores de cortina')
+ .replace(/\b((?:detector(?:es)?|sensor(?:es)?)\s+(?:de |tipo )?cortina)\s+(?:para |de )?(fuera|dentro)\b/gi,(_,head,zone)=>head+' '+(fold(zone)==='fuera'?'exterior':'interior'))
  .replace(omittedConnector,'$1 de $2')
  .replace(/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto|detector(?:es)?\s+foto)\b/gi,(match,offset,whole)=>{
   const tail=fold(whole.slice(offset+match.length).split(/[,;.!?]|\s+y\s+/i)[0]);
@@ -99,6 +102,18 @@ function annotate(p,source){
   constraints=[e('kind','door')];if(/\b(vibracion|golpes?|impactos?|inclinacion)\b/.test(t))constraints.push(e('vibration',true));full=true;
  } else if(p.kind==='central'&&/^central(?: de alarma)?(?: ajax)? 4g(?: (?:blanc[oa]|negr[oa]|ajax))*$/.test(t)){
   constraints=[e('kind','panel'),e('mobile','4g'),e('autonomous',false)];full=true;
+ } else if(p.kind==='cortina'&&/^(?:detector(?:es)?|sensor(?:es)?) (?:de |tipo )?cortina(?: (?:para|de|exterior(?:es)?|interior(?:es)?|fuera|dentro|outdoor|indoor|sin|camara|foto(?:s)?|ajax|blanc[oa]s?|negr[oa]s?|doble|tecnologia))*$/.test(t)){
+  constraints=[e('kind','curtain')];full=true;
+  const outside=/\b(?:fuera|exterior(?:es)?|outdoor)\b/.test(t),inside=/\b(?:dentro|interior(?:es)?|indoor)\b/.test(t);
+  if(outside&&inside)return {...p,choices:[],recommend:false,pending:'¿Detector de cortina de interior o de exterior?'};
+  if(outside)constraints.push(e('zone','outdoor'));
+  if(inside)constraints.push(e('zone','indoor'));
+  if(/\bdoble tecnologia\b/.test(t)){
+   // The two directions of DualCurtain are not two detection technologies.
+   if(/\bsin doble tecnologia\b/.test(t))return {...p,choices:[],recommend:false,pending:'No tengo confirmada una alternativa de cortina sin doble tecnología. Indica el modelo.'};
+   constraints.push(e('dual',true));
+  }
+  p={...p,recommend:true};
  } else if(p.kind==='disco'){
   const s=ajaxFacetas.storage(t);
   if(s.capacity&&s.hdd!==s.ssd){constraints=[e('kind','disk'),e('capacityGB',s.capacity),e('diskType',s.hdd?'hdd':'ssd')];}
@@ -124,7 +139,9 @@ function annotate(p,source){
    return {...p,choices:photoMatches,pending:photoMatches.length?'':p.pending||'No hay un detector con esas prestaciones confirmadas.'};
  }
  if(!constraints.length)return p;
- if(!/\b(?:sin|no|excepto|menos|luz)\s+(?:color\s+)?(?:blanc[oa]s?|negr[oa]s?)\b/.test(t)){
+ const negativeColor=/\b(?:sin|no|excepto|menos)\s+(?:color\s+)?(blanc[oa]s?|negr[oa]s?)\b/.exec(t);
+ if(full&&negativeColor)constraints.push(e('color',negativeColor[1].startsWith('blanc')?'black':'white'));
+ else if(!/\b(?:sin|no|excepto|menos|luz)\s+(?:color\s+)?(?:blanc[oa]s?|negr[oa]s?)\b/.test(t)){
   if(/\bblanc[oa]s?\b/.test(t)||/\b(?:bulletcam|turretcam|domecam) w\b/.test(t))constraints.push(e('color','white'));
   if(/\bnegr[oa]s?\b/.test(t)||/\b(?:bulletcam|turretcam|domecam) b\b/.test(t))constraints.push(e('color','black'));
  }
@@ -143,6 +160,13 @@ function annotate(p,source){
  if(full&&p.kind==='central')matches.sort((a,b)=>Number(!/^AJ-HUB2-4G-[BW]$/.test(a.ref))-Number(!/^AJ-HUB2-4G-[BW]$/.test(b.ref))||Number(!/-W$/.test(a.ref))-Number(!/-W$/.test(b.ref)));
  // Maintain established ranking for known picks; only change when explicit typed requirements reject them.
  else if(full&&p.kind==='apertura'&&constraints.every(c=>c.field!=='vibration'))matches.sort((a,b)=>Number(/DOORPROTECTPLUS/.test(a.ref))-Number(/DOORPROTECTPLUS/.test(b.ref))||Number(!/-W$/.test(a.ref))-Number(!/-W$/.test(b.ref))||a.ref.localeCompare(b.ref));
+ else if(full&&p.kind==='cortina'){
+  // Prefer standard single-curtain product when zone specified; dual and mini variants remain options.
+  const rank=r=>/^AJ-(?:CURTAINPROTECT|CURTAINOUTDOOR)-[BW]$/.test(r.ref)?0:/^AJ-CURTAINOUTDOOR-MINI-/.test(r.ref)?1:2;
+  const stockRank={available:0,low:1,unknown:2,unavailable:3};
+  matches.sort((a,b)=>rank(a)-rank(b)||(stockRank[a.stock]??2)-(stockRank[b.stock]??2)||Number(!/-W$/.test(a.ref))-Number(!/-W$/.test(b.ref))||a.ref.localeCompare(b.ref));
+  if(!constraints.some(c=>c.field==='zone')&&new Set(matches.map(r=>cat.get(r.ref)?.facts.zone?.value).filter(Boolean)).size>1)p={...p,recommend:false};
+ }
  else if(motion)matches.sort((a,b)=>Number(!/^AJ-MOTIONPROTECT-[BW]$/.test(a.ref))-Number(!/^AJ-MOTIONPROTECT-[BW]$/.test(b.ref))||Number(!/-W$/.test(a.ref))-Number(!/-W$/.test(b.ref))||a.ref.localeCompare(b.ref));
  else matches.sort((a,b)=>(previous.findIndex(x=>x.ref===a.ref)+10000)%10000-(previous.findIndex(x=>x.ref===b.ref)+10000)%10000||Number(!/-W$/.test(a.ref))-Number(!/-W$/.test(b.ref)));
  // Do not hide a candidate with unknown attributes: keep explicit review, preserving the original candidates.
@@ -154,6 +178,11 @@ function annotate(p,source){
 // Recognise the desired *change* before resolving it against the same catalogue.
 function refineDetector(previous,answer,selected){
  const prior=fold(previous.term),a=fold(answer).replace(/^(?:mejor|queria|que sea|que sean|ponme|pon|cambialo a|cambialos a|corrige a)\s+/,'').replace(/[.!?]+$/,'').trim();
+ if(previous.kind==='humo'&&/^(?:(?:con |de )?(?:pilas? |baterias? )?)?(?:reemplazables?|intercambiables?|cambiables?|recambiables?|sustituibles?|selladas?|integradas?|no (?:reemplazables?|cambiables?)|rb|sb|(?:a )?(?:230|240) v|red electrica|ac)$/.test(a)){
+  const base=prior.replace(/\b(?:con |de )?(?:pilas? |baterias? )?(?:no )?(?:reemplazables?|intercambiables?|cambiables?|recambiables?|sustituibles?|selladas?|integradas?|rb|sb)\b|\b(?:a )?(?:230|240) v\b|\b(?:red electrica|corriente alterna|ac)\b/g,' ').replace(/\s+/g,' ').trim();
+  const power=/\b(?:selladas?|integradas?|no (?:reemplazables?|cambiables?)|sb)\b/.test(a)?'bateria sellada':/\b(?:(?:230|240) v|red electrica|ac)\b/.test(a)?'red electrica':'pilas reemplazables';
+  return {text:base+' '+power};
+ }
  const demands=/\b(?:phod|(?:(?:bajo|a) )?deman(?:da|a)|a peticion|cuando (?:yo )?quiera|cuando (?:se lo|lo) pida)\b/;
  const noDemand=/\b(?:sin|no(?: quiero)?) (?:foto(?:s)? )?(?:phod|(?:bajo |a )?deman(?:da|a)|a peticion)\b|\bsolo(?: fotos?)? (?:cuando|si) (?:salta|salte|se dispara|se dispare) la alarma\b/;
  const noPhoto=/\b(?:sin|no(?: quiero)?) (?:foto(?:s)?|camara)\b(?!\s+(?:bajo|a) demanda)/;

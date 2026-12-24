@@ -14,7 +14,7 @@ function distance(a,b){
  return d[a.length][b.length];
 }
 const core='central centrales hub hub2 grabador grabadores canales camara camaras bullet bullets turret turrets domo domos motioncam motioncamoutdoor curtainprotect curtain detector detectores movimiento exterior exteriores interior interiores foto fotodetector humo demanda phod disco discos duro duros hdd ssd teras terabytes gigas gigabytes switch switches poe teclado sirena sirenas inundacion tarjeta microsd contacto magnetico alimentador repetidor ajax hikvision dahua safire toshiba seagate western negro negras negra blanco blancas blanco blancos'.split(' ');
-const protect=new Set('quiero necesito ponme añadir añadirle una uno dos tres cuatro cinco seis siete ocho nueve diez para caso equipo material instalo instalacion montar hazmete presupuestar simple pequeña barato grande junto algunas varios otras tambien compatible recomendado mismo variante nueva quiero quiero decir grabar grabacion sin pero con urgente exacta cantidad unidades'.split(' '));
+const protect=new Set('quiero necesito ponme añadir añadirle una uno dos tres cuatro cinco seis siete ocho nueve diez para caso equipo material instalo instalacion montar hazmete presupuestar simple pequeña barato grande junto algunas varios otras tambien compatible recomendado mismo variante nueva quiero quiero decir grabar grabacion sin pero con urgente exacta cantidad unidades fuera dentro cortina cortinas calor agua pilas bateria baterias reemplazable reemplazables sellada selladas'.split(' '));
 const rawTokens=s=>fold(s).match(/[a-z][a-z0-9]{2,24}/g)??[];
 const digits=s=>(s.match(/\d+/g)??[]).join('|');
 const refKey=s=>fold(s).replace(/[^a-z0-9]/g,'');

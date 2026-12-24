@@ -8,7 +8,8 @@ function engineFor(source){
  if(!engine){engine=semanticEngine.createEngine(source,globalThis.ajaxFacetas);engines.set(source,engine);}
  return engine;
 }
-const normalize=s=>String(s??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
+const chemicalNotation=s=>String(s??'').replace(/\bco\s*₂(?![\p{L}\p{N}])/giu,'CO2');
+const normalize=s=>chemicalNotation(s).normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
 const compact=s=>normalize(s).replace(/[^a-z0-9]/g,'');
 const words={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};
 const number='(?:\\d{1,3}|'+Object.keys(words).join('|')+')';
@@ -84,7 +85,7 @@ const detectorChoice=[...detectorProfiles.map(({short,query})=>({short,query})),
 const detectorName={
  apertura:r=>/DOORPROTECTPLUS/i.test(r)?'DoorProtect Plus':/DOORPROTECT/i.test(r)?'DoorProtect':'',
  inundacion:r=>/LEAKSPROTECT/i.test(r)?'LeaksProtect':'',
- cortina:r=>/DUALCURTAIN/i.test(r)?'DualCurtain Outdoor':/CURTAINPROTECT/i.test(r)?'CurtainProtect':'',
+ cortina:r=>/DUALCURTAIN/i.test(r)?'DualCurtain Outdoor':/CURTAINOUTDOOR-MINI/i.test(r)?'Curtain Outdoor Mini':/CURTAINOUTDOOR/i.test(r)?'Curtain Outdoor':/CURTAINPROTECT/i.test(r)?'CurtainProtect':'',
  cristal:r=>/GLASSPROTECT/i.test(r)?'GlassProtect':''
 };
 // Classify the requested equipment role before matching catalogue words.
@@ -192,15 +193,25 @@ const firePower=text=>[
  [/\b(?:selladas?|integradas?|no (?:reemplazables?|cambiables?)|sb)\b/,'SB'],
  [/\b(?:(?:110\s*(?:~|[-–])\s*)?(?:230|240)\s*v|red electrica|corriente alterna|ac)\b/,'AC']
 ].filter(([rx,k])=>rx.test(k==='RB'?text.replace(/\bno (?:reemplazables?|cambiables?)\b/g,''):text)).map(([,k])=>k);
-const fireIntent=t=>/\bfire\s*protect\w*\b|\bhumo\b/.test(t)||(/\b(?:detector\w*|sensor\w*)\b/.test(t)&&(/\b(?:calor|termovelocimetric\w*|co|monoxido)\b/.test(t)||/\b(?:incendio|fuego)\b/.test(t)));
+const co2Token=/\b(?:co2|dioxido de carbono)\b/;
+const co2Intent=t=>co2Token.test(t)&&/^(?:(?:detectores?|sensores?|monitores?|medidores?)\b|(?:de )?(?:co2|dioxido de carbono)\b)/.test(t.replace(requestLead,'').replace(qtyRx,''));
+const fireIntent=t=>co2Intent(t)||/\bfire\s*protect\w*\b|\bhumo\b/.test(t)||(/\b(?:detector\w*|sensor\w*)\b/.test(t)&&(/\b(?:calor|termovelocimetric\w*|co|monoxido)\b/.test(t)||/\b(?:incendio|fuego)\b/.test(t)));
 function fireFacts(p){
  const d=normalize(p.description);
  const v=/^AJ-FIREPROTECT2-(HSC|HS|HC|H|C|CO)-(RB|SB|AC)-[BW]$/i.exec(p.ref);
- if(!/^detector\b/.test(d))return null;
- const fields=d.split(/\s+[-|·]\s+/);
+ // Supplier descriptions have both short structured rows and long manufacturer introductions.
+ // Accept only detector identity backed by the exact model and its own leading description.
+ if(!/^detector\b/.test(d)&&!(v&&normalize(p.brand).startsWith('ajax')&&/^ajax fireprotect 2\b[^·]{0,180}\bdetector\b/.test(d)))return null;
+ // Split supplier separators before folding; Unicode Diacritic normalization removes middle-dot separators.
+ const fields=String(p.description??'').split(/\s+[-|·]\s+/).map(normalize);
  const head=fields[0]+(fields[1]?.startsWith('sensor de temperatura')?' '+fields[1]:'');
  const sensors=fireSensors(head);
- const power=firePower(fields.slice(0,3).join(' '));
+ // Power belongs to the alimentation field, often much later than the feature summary.
+ const supply=fields.filter(f=>/^(?:alimentacion|pilas?|baterias?|red electrica|corriente alterna|110|230|240)\b/.test(f)&&!/^bateria de respaldo\b/.test(f)).join(' ');
+ const power=[...new Set(firePower(head).concat(firePower(supply)))];
+ // An RB reference with the documented standard CR123A cells, not a sealed battery,
+ // supplies positive evidence even when the supplier omits the word 'reemplazable'.
+ if(v&&v[2].toUpperCase()==='RB'&&/\b(?:alimentacion )?\d+ pilas? cr123a\b/.test(supply)&&!power.length)power.push('RB');
  if(v){
   const [model,feed]=v.slice(1).map(s=>s.toUpperCase());
   if(sensors.length!==model.replace('CO','C').length||sensors.some(s=>!model.includes({humo:'S',calor:'H',co:'C'}[s]))||power.length!==1||power[0]!==feed)return null;
@@ -305,6 +316,17 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  else if(/^(?:sin|no quiero|ya tengo)\b/.test(term)){return null;}
  else if(/^(?:caja|soporte(?: de (?:pared|poste|techo))?) (?:asociada|asociado)$/.test(term)){
   kind='caja-asociada';title=term.startsWith('caja')?'Caja de conexiones':'Soporte de cámara';pending='Elige la cámara a la que corresponde.';
+ }
+ else if(co2Intent(term)){
+  kind='co2';title='Monitor de CO₂ (dióxido de carbono)';
+  // A CO₂ monitor is not a CO fire detector. Only select a documented
+  // monitor for a plain CO₂ request; hold all extra functions/power constraints.
+  const plain=term.replace(/\b(?:detectores?|sensores?|monitores?|medidores?|de|del|co2|dioxido de carbono|ajax|blanc[oa]s?|negr[oa]s?|interior(?:es)?)\b/g,' ').trim();
+  if(!plain&&!/\b(?:sin|no|solo|exterior)\b/.test(term)){
+   candidates=source.filter(p=>isProduct(p)&&/^AJ-LIFEQUALITY-[BW]$/i.test(p.ref)&&normalize(p.brand)==='ajax'&&
+    /\bmonitor\b/.test(normalize(p.description))&&co2Token.test(normalize(p.description)));
+  }
+  pending='CO₂ es dióxido de carbono, no CO (monóxido). No hay una referencia verificada que cumpla todos los requisitos.';
  }
  else if(wantsKit){
   kind='kit-alarma';title='Kit de alarma'+(brand==='ajax'?' Ajax':'');
@@ -514,7 +536,7 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
   }
  }
  const choices=domoAlternatives?[...all.filter(p=>typeRank(p)===0).slice(0,8),...all.filter(p=>typeRank(p)===1).slice(0,4)]:all.slice(0,12);
- return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:kind==='camara'&&sdToken.test(term)&&!sdNegated.test(term)?'Admite microSD · tarjeta no añadida':label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:((asAlarmBase||basicAlarm)&&kind==='central')||/^(?:sirena|teclado)-alarma$/.test(kind)||Boolean(profile)||kind==='referencia'||(kind==='camara'&&!either)||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='combi-alarma'||kind==='humo'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
+ return {title,qty,kind,term,channels,brand,approximate,choices:choices.map(p=>({...p,label:kind==='camara'&&sdToken.test(term)&&!sdNegated.test(term)?'Admite microSD · tarjeta no añadida':label(p,kind),form:domoAlternatives?(typeRank(p)?'Turret':'Domo'):''})), options:kind==='detector-ambiguo'?detectorChoice:[],recommend:((asAlarmBase||basicAlarm)&&kind==='central')||/^(?:sirena|teclado)-alarma$/.test(kind)||Boolean(profile)||kind==='referencia'||(kind==='camara'&&!either)||kind==='grabador'||kind==='disco'||kind==='movimiento'||kind==='combi-alarma'||kind==='humo'||kind==='co2'||kind==='foto'||(kind==='central'&&/\bhub\s*2\b|\b4g\b/.test(term)),pending:all.length?'':pending||(nvr&&channels===4?'No hay grabadores de 4 canales que cumplan en el catálogo filtrado.':'No encontré coincidencias en el catálogo filtrado.')};
 }
 function interpret(text,source=data){
  const matcher=globalThis.ajaxCoincidencias?.build(source);
@@ -540,7 +562,7 @@ const detachedResolution=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*`+rateNumb
 const inboundRequest=()=>new RegExp(String.raw`(?:(al menos|minimo(?: de)?|mas de|hasta)\s+)?(`+rateNumber+String.raw`)\s*(?:mbps|mbit\s*\/\s*s)\s+(?:de\s+)?(?:entrada|entrantes?|de ancho de banda entrante)\b`,'g');
 const retentionPattern=()=>/\b(?:(?:(?:para\s+)?grabar\s+(?:durante\s+)?|(?:guardar|conservar)\s+)(\d{1,3})\s+dias?(?:\s+(?:seguidos|continuos|ininterrumpidos))?|(\d{1,3})\s+dias?\s+de\s+(?:grabacion|retencion|archivo)(?:\s+(?:continua|continuo|por eventos?))?)\b/g;
 function parse(text,source=data,correct=true){
- const cleaned=pastedRequest(engineFor(source).normalizeText(String(text??'')));
+ const cleaned=pastedRequest(engineFor(source).normalizeText(chemicalNotation(text)));
  let corrected=normalize(String(correct?interpret(cleaned,source).text:cleaned).replace(/\n/g,' ; '));
  // Correct only these words at a product boundary, not text inside a reference.
  corrected=corrected.replace(/\bconm(?=\s+\d{1,3}\s+camaras?\b)/g,'con')

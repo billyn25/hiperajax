@@ -2,7 +2,7 @@
 'use strict';
 const norm=x=>String(x??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/gu,' ').trim();
 const photoFeature=/\b(?:phod|(?:foto\w*|imagen(?:es)?)\s+(?:(?:bajo|a)\s+demanda|a\s+peticion)|(?:peticion|solicitud)\s+de\s+(?:foto\w*|imagen(?:es)?))\b/;
-const cameraFeature=/\b(?:foto\s*detectores?|motion\s*cam(?:outdoor)?|curtain\s*cam(?:outdoor)?|(?:detectores?|sensores?)\s+(?:(?:de movimiento)\s+)?(?:con|de)\s+(?:foto\w*|imagen(?:es)?|camara))\b/;
+const cameraFeature=/\b(?:foto\s*detectores?|motion\s*cam(?:outdoor)?|curtain\s*cam(?:outdoor)?|(?:detectores?|sensores?)\s+(?:(?:de movimiento|(?:de|tipo) cortina)\s+)?(?:con|de)\s+(?:foto\w*|imagen(?:es)?|camara))\b/;
 const outdoor=/\b(?:exterior(?:es)?|intemperie|outdoor)\b/;
 const indoor=/\b(?:interior(?:es)?|dentro|indoor)\b/;
 const noCamera=/\b(?:sin|no quiero)\s+(?:una?\s+)?camara\b|\bsin\s+foto(?:s)?(?!\s+(?:(?:bajo|a)\s+demanda|a\s+peticion))\b/;

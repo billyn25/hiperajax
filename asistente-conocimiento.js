@@ -36,7 +36,7 @@ function normalize(row,scope,facets,readLinks=exactLinks) {
  const identityProfiles=[
    ['door',/^AJ-DOORPROTECT(?:PLUS)?-[BW]$/],
    ['movement',/^AJ-(?:MOTIONPROTECT(?:PLUS)?|OUTDOORPROTECT)-[BW]$/],
-   ['curtain',/^AJ-(?:CURTAINPROTECT|DUALCURTAINOUTDOOR)-[BW]$/],
+   ['curtain',/^AJ-(?:CURTAINPROTECT|CURTAINOUTDOOR(?:-MINI)?|DUALCURTAINOUTDOOR)-[BW]$/],
    ['glass',/^AJ-GLASSPROTECT-[BW]$/],
    ['water',/^AJ-LEAKSPROTECT-[BW]$/],
    ['fire',/^AJ-FIREPROTECT(?:PLUS|2(?:-[A-Z0-9]+)*)?-[BW]$/],
@@ -67,6 +67,13 @@ function normalize(row,scope,facets,readLinks=exactLinks) {
     f.zone=fact('indoor','ref',sku);
     f.dual=fact(/PLUS-/.test(sku),'ref/description',sku);
   }else if(/^AJ-OUTDOORPROTECT-[BW]$/.test(sku))f.zone=fact('outdoor','ref',sku);
+ }
+ if(f.kind?.value==='curtain'){
+  // Require independent description evidence for the requested form and location.
+  if(!/\b(?:detector|sensor)\b/.test(d)||!/\b(?:cortina|curtain(?:protect|outdoor)?)\b/.test(d))delete f.kind;
+  else if(/OUTDOOR/.test(sku)&&/\b(?:exterior(?:es)?|outdoor)\b/.test(d))f.zone=fact('outdoor','ref/description',sku);
+  else if(/^AJ-CURTAINPROTECT-/.test(sku)&&!/\bexterior(?:es)?\b/.test(d))f.zone=fact('indoor','ref/description',sku);
+  if(f.kind?.value==='curtain'&&/\b(?:pir|infrarroj\w*)\b/.test(d)&&/\bmicroondas\b/.test(d))f.dual=fact(true,'description','PIR/infrarrojos + microondas');
  }
  if(f.kind?.value==='panel'&&/^AJ-HUBBP/.test(sku))f.autonomous=fact(true,'ref',sku);
  if(f.kind?.value==='panel'&&/^AJ-HUB(?:2(?:-2G|-4G)?|2PLUS|PLUS)?-[BW]$/.test(sku))f.autonomous=fact(false,'ref',sku);
