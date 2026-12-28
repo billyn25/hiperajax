@@ -90,7 +90,7 @@
     nvr:['4 canales','8 canales','16 canales','32+ canales','HDMI'],
     wireless_accessories:['Teclados','Tags / Cards','Sirenas','Relés','Botones / Mandos','Enchufes','Válvulas','Repetidores','LifeQuality','Transmitters','Hood / Viseras','Holder','SIM'],
     spares:['Brackets','Carcasas','Baterías','PCB','Lentes'],
-    power_supply:['Pilas','Fuentes y Alimentadores','Inyectores PoE','Formato DIN'],
+    power_supply:['Pilas','Baterías','Fuentes y Alimentadores','Inyectores PoE','Formato DIN'],
     ups:['UPS'],
     routers_mobile:['Routers','Licencias','Industrial'],
     unmanaged_switches:['4 puertos','5 puertos','8 puertos','16 puertos','24 puertos','48 puertos','PoE'],
@@ -281,7 +281,7 @@
       };
     }
 
-    const canonical = canonicalClassification(category, family, subcategory, selectedRef);
+    const canonical = canonicalClassification(category, family, subcategory, selectedRef, product);
     return {
       category:canonical.category,
       family:canonical.family,
@@ -418,7 +418,19 @@
     return withImage.slice().sort((a,b) => score(b)-score(a))[0]?.p || withImage[0].p;
   }
 
-  function canonicalClassification(categoryValue, familyValue, subcategoryValue='', referenceValue=''){
+  // The actual product's role wins over a mounting or compatibility mention of a rack.
+  function rackProductRole(product={}){
+    const ref=clean(product?.name).toUpperCase();
+    const heads=[product?.short_description,product?.description,product?.product_type].map(norm).filter(Boolean);
+    const switchHead=heads.some(text=>/^(?:(?:poe|ethernet|network|managed|unmanaged|rack[ -]?mount(?:ed)?)\s+)?(?:switch(?:es)?|conmutador(?:es)?)\b/.test(text));
+    const switchRef=/^(?:(?:[A-Z0-9]+)[-_])?(?:SW(?:\d|[-_])|SWITCH(?:[-_]|$))/.test(ref);
+    if(switchHead||switchRef)return 'switch';
+    const rackRef=/^(?:[A-Z0-9]+-)?RACK-WALL(?:-|$)|^LOCKBOX-\d+U-SL(?:-|$)/.test(ref);
+    const rackHead=heads.some(text=>/^(?:armario(?:s)?(?: mural(?:es)?)?\s+rack|rack(?:s)?(?:\s+(?:mural(?:es)?|de pared|de seguridad|wall|cabinet))?\b|(?:cerradura|llave|bandeja|regleta)\s+(?:de|para)\s+(?:un\s+)?rack)\b/.test(text));
+    return rackRef||rackHead?'rack':'';
+  }
+
+  function canonicalClassification(categoryValue, familyValue, subcategoryValue='', referenceValue='', product={}){
     if(/^(?:GAG1105PD|VDMS105GP|VDMS108GP|SW1008POE-100-E|SW0604POE-65-E|SF-SW0604HIPOE-60|SW8FE2FE-100W)$/i.test(clean(referenceValue))){
       return {category:'Networking', family:'Switches no gestionables'};
     }
@@ -481,9 +493,15 @@
       return {category:'Networking', family:'Switches no gestionables'};
     }
 
-    // Netlify ya limita esta rama a RACK-WALL y LOCKBOX mural.
+    // "Montaje en rack" is a mounting attribute, not an equipment family.
     if(/racks?|armarios? rack/.test(fullCombined)){
-      return {category:'Accesorios IT y Seguridad', family:'Racks de pared'};
+      const role=rackProductRole(product);
+      if(role==='rack')return {category:'Accesorios IT y Seguridad', family:'Racks de pared'};
+      if(role==='switch'){
+        const own=norm([product?.short_description,product?.description,product?.product_type].filter(Boolean).join(' '));
+        const evidence=norm(fullCombined+' '+own);
+        return {category:'Networking',family:/no gestionable|unmanaged/.test(evidence)?'Switches no gestionables':/gestionable|\bmanaged\b/.test(evidence)?'Switches gestionables':'Switches'};
+      }
     }
 
     if(/intrusion|intrusión/.test(fullCombined)
@@ -1680,24 +1698,32 @@
         item?.category, item?.family, item?.subcategory
       ].filter(Boolean).join(' '));
       const dinText = norm(`${pPower.name||''} ${pPower.short_description||''} ${pPower.description||''} ${hierarchy} ${source}`);
-      if(/\b(?:formato\s+din|carril\s+din|din\s+rail|din)\b/.test(dinText)) add('Formato DIN');
       const compact = norm(pPower.name || '').replace(/[^a-z0-9]/g,'');
+      const ownHeads=[pPower.short_description,pPower.description,pPower.product_type].map(norm).filter(Boolean);
+      const cellRef=/battcr|cr\d{3,4}[a-z]?|lr\d+[a-z]?|er\d+[a-z]?|batt(?:aa|aaa|aaaa|9v)/.test(compact);
+      const batteryAccessory=/batterybox|batterykit|batteryholder|batterycase|powerbank|modulobateria|batterymodule/.test(compact)
+        ||ownHeads.some(t=>/^(?:caja|soporte|adaptador|cargador|modulo)\s+(?:de|para)\s+baterias?\b/.test(t));
+      const batteryHead=ownHeads.some(t=>/^(?:bateria|battery|acumulador)\b/.test(t)&&/\b(?:recargable|rechargeable|litio|lithium|lifepo4|plomo|lead acid|agm|gel|\d+(?:[.,]\d+)?\s*(?:wh|ah))\b/.test(t));
+      // Portable/rechargeable batteries are distinct from individual cells.
+      const cellHead=ownHeads.some(t=>/^(?:pilas?|coin cell|button cell|battery cell)\b|\b(?:cr|lr|er)\d{3,4}[a-z]?\b/.test(t));
+      const battery=compact==='sfbatt75v3200wh'||(!batteryAccessory&&!cellRef&&!cellHead&&batteryHead);
       const excludedPack = /batterybox|batterykit|batterypack|batteryholder|batterycase|powerbank|acumulador|accumulator|modulobateria|batterymodule/.test(compact);
-      const pile = /baterias? y pilas|batteries and cells/.test(hierarchy)
+      const pile = !battery && /baterias? y pilas|batteries and cells/.test(hierarchy)
         && !excludedPack
-        && (compact==='sfbatt75v3200wh' || /pila|pilas|battery cell|coin cell|button cell/.test(source)
-          || /battcr|cr\d{3,4}[a-z]?|lr\d+[a-z]?|er\d+[a-z]?|batt(?:aa|aaa|aaaa|9v)/.test(compact));
+        && (/pila|pilas|battery cell|coin cell|button cell/.test(source)||cellRef);
+      if(!battery&&!pile&&/\b(?:formato\s+din|carril\s+din|din\s+rail|din)\b/.test(dinText)) add('Formato DIN');
       // Los atajos de Alimentación son excluyentes por rama/función.
       // Una pila puede mencionar "alimentación" en su descripción, pero nunca debe
       // aparecer como Fuente y Alimentador.
       const supplyBranch = /fuentes? y alimentadores|power supplies/.test(hierarchy);
       const supplyType = /fuente(?:\s+de)?\s+alimentacion|alimentador|power supply|ac adapter|adaptador de corriente/.test(source);
-      const supply = !pile && (supplyBranch || supplyType);
+      const supply = !battery && !pile && (supplyBranch || supplyType);
 
-      const poeInjector = !pile && /poe/.test(hierarchy)
+      const poeInjector = !battery && !pile && /poe/.test(hierarchy)
         && /inyector poe|poe injector|injector poe/.test(source);
 
-      if(pile) add('Pilas');
+      if(battery) add('Baterías');
+      else if(pile) add('Pilas');
       else if(poeInjector) add('Inyectores PoE');
       else if(supply) add('Fuentes y Alimentadores');
     }
@@ -1758,7 +1784,7 @@
       }
     }
 
-    if(profile === 'racks_wall'){
+    if(profile === 'racks_wall' && rackProductRole(item?.p)==='rack'){
       add('Racks');
     }
 
