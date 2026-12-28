@@ -307,7 +307,7 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  const explicitHub=/\bhub\s*2\b|\bhub\s*plus\b/.test(term);
  const desc=p=>normalize(p.description+' '+p.family);
  const isCentral=p=>/\bcentrales\b/.test(normalize(p.family))&&/^central\s+(?:receptora|de alarma)/.test(normalize(p.description));
- if(sku){title=sku.ref;candidates=available(sku)?[sku]:[];if(!candidates.length)pending='Sin disponibilidad en esta prueba.';kind='referencia';}
+ if(sku){title=sku.ref;candidates=available(sku)?[sku]:[];if(!candidates.length)pending=!(sku.pvp>0)?'PVP no disponible en el catálogo. No se puede presupuestar automáticamente.':'Referencia agotada o sin disponibilidad.';kind='referencia';}
  else if(/^[a-z0-9]{2,9}-[a-z0-9-]+(?:\([a-z0-9]+\))?$/i.test(term)){
   candidates=globalThis.ajaxCoincidencias?.build(source)?.approximateRef(term,source.filter(isProduct))??[];
   approximate=candidates.length>0;
@@ -916,7 +916,9 @@ const el=(tag,text,className)=>{const a=document.createElement(tag);if(text!==un
 const stock=p=>({available:'Disponible',low:'Stock bajo',unknown:'Stock por confirmar',unavailable:'Agotada'})[p.stock]||'';
 let lookupOnly=false;
 function reset(){lookupOnly=false;state=[];source=[];priceCaps=[];installed=[];quoteText='';installedError='';out.replaceChildren();notice.textContent='';footer.hidden=true;add.disabled=true;out.scrollTop=0;}
-open.onclick=()=>{reset();pins.clear();input.value='';dialog.showModal();$('Title').focus({preventScroll:true});};
+function fechaCatalogoAsistente(){const el=$('CatalogDate'),cache=window.HX_CATALOGO_CACHE;if(!el)return;const ts=Date.parse(cache?.generatedAt);el.hidden=!Number.isFinite(ts);if(el.hidden)return;const stale=['fallback','browser'].includes(cache.source);const date=new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'}).format(new Date(ts));el.textContent=(stale?'⚠️ CSV de respaldo: ':'CSV: ')+date+(stale?' · precios y stock de esa fecha.':'');}
+window.addEventListener('hx:price-catalog-ready',fechaCatalogoAsistente);
+open.onclick=()=>{reset();pins.clear();input.value='';fechaCatalogoAsistente();dialog.showModal();$('Title').focus({preventScroll:true});};
 $('Close').onclick=()=>dialog.close();
 dialog.addEventListener('close',()=>{reset();pins.clear();input.value='';open.focus({preventScroll:true});});
 input.addEventListener('input',reset);
@@ -1374,9 +1376,23 @@ form.addEventListener('submit',e=>{
  }));
 });
 function searchNow(){
+ fechaCatalogoAsistente();
  if(notice.textContent==='Buscando…')notice.textContent='';
  source=window.HX_CATALOGO_ASISTENTE?.rows()||[];
- if(!source.length){notice.textContent='El catálogo filtrado no está disponible.';return;}
+ if(!source.length){
+  notice.textContent='El catálogo de Visiotech no está disponible. Conserva el presupuesto y reintenta la carga.';
+  if(typeof window.HX_CATALOGO_ASISTENTE?.reload==='function'){
+   const retry=document.createElement('button');retry.type='button';retry.className='hxad-primary';retry.textContent='Reintentar carga';
+   retry.addEventListener('click',async()=>{
+    retry.disabled=true;retry.textContent='Cargando…';
+    try{await window.HX_CATALOGO_ASISTENTE.reload();}
+    catch(_error){}
+    if(dialog.open&&retry.isConnected){notice.textContent='';searchNow();}
+   });
+   notice.append(document.createElement('br'),retry);
+  }
+  return;
+ }
  const counts=new Map();
  for(const p of source){const key=p.ref.trim().toUpperCase();counts.set(key,(counts.get(key)||0)+1);}
  source=source.filter(p=>counts.get(p.ref.trim().toUpperCase())===1);

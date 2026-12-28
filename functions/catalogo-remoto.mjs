@@ -3,17 +3,27 @@ import { Readable } from "node:stream";
 import { parse } from "csv-parse";
 import { methodNotAllowed } from "./http.mjs";
 
-const CSV_URL = process.env.VISIOTECH_CSV_URL ||
-  "https://www.visiotechsecurity.com/?option=com_csvgeneration&task=generate.generateCSV&token=f0c2ca3f651701e268d6c841f0dd7e3c&username=VT8502AAK";
+import { allowedFeedUrl } from '../lib/visiotech-feed.mjs';
+import { loadVisiotechSnapshot } from '../lib/visiotech-snapshot.mjs';
 
-// Solo para otras funciones servidor: la URL no forma parte de la respuesta pública.
-export function obtenerUrlCsvOriginal() { return CSV_URL; }
+const safeDetails = new Set([
+  "El proveedor no devolvió contenido",
+  "El CSV original no contiene el campo PVP",
+  "No se encontraron productos compatibles en el CSV remoto",
+  "No hay PVP válidos en el catálogo filtrado",
+  "Visiotech devolvió HTML en lugar del CSV",
+  "Redirección del conector no válida"
+]);
+function detalleSeguro(error) {
+  const message = String(error?.message || "");
+  return safeDetails.has(message) || /^Proveedor HTTP [1-5][0-9]{2}$/.test(message) ? message : "No se pudo leer el CSV del conector";
+}
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
-  "Access-Control-Expose-Headers": "Age, Cache-Status, X-NF-Cache, X-HiperAjax-Products, X-HiperAjax-Source, X-HiperAjax-Time-Ms, X-HiperAjax-Generated-At, X-HiperAjax-Products-With-Cost, X-HiperAjax-Cost-Field, X-HiperAjax-CSV-Headers, X-HiperAjax-Category-Fields, X-HiperAjax-Ajax-Classified, X-HiperAjax-Filter-Fields",
+  "Access-Control-Expose-Headers": "Age, Cache-Status, X-NF-Cache, X-HiperAjax-Products, X-HiperAjax-Source, X-HiperAjax-Backup-Saved, X-HiperAjax-Time-Ms, X-HiperAjax-Generated-At, X-HiperAjax-Products-With-Cost, X-HiperAjax-Cost-Field, X-HiperAjax-CSV-Headers, X-HiperAjax-Category-Fields, X-HiperAjax-Ajax-Classified, X-HiperAjax-Filter-Fields",
 };
 
 function decodeHtmlEntities(value) {
@@ -352,7 +362,7 @@ function esSoporteCCTVSeleccionado(name = "") {
     || ref === "JBOX-118-BLACK";
 }
 
-async function crearCatalogoAjax(response) {
+export async function crearCatalogoAjax(response) {
   if (!response.body) throw new Error("El proveedor no devolvió contenido");
 
   const products = new Map();
@@ -380,6 +390,7 @@ async function crearCatalogoAjax(response) {
     totalRows += 1;
     if (!csvHeaders.length) {
       csvHeaders = Object.keys(originalRow || {});
+      if(!csvHeaders.some(h=>normalizarClave(h)==="pvp")) throw new Error("El CSV original no contiene el campo PVP");
       classificationFields = detectarCamposClasificacion(csvHeaders);
       reservedFilterHeaders = cabecerasReservadas(classificationFields);
       console.log("[catalogo-remoto] encabezados CSV:", csvHeaders);
@@ -443,7 +454,7 @@ async function crearCatalogoAjax(response) {
     products.set(key, {
       name,
       brand: isAjax ? "Ajax" : (brand || "Proveedor"),
-      pvp: String(primerValor(row, ["PVP", "recommended_retail_price", "retail_price", "precio_venta", "tarifa"])).trim(),
+      pvp: String(row.pvp ?? "").trim(),
       description: limpiarDescripcion(primerValor(row, ["description", "descripcion"])),
       short_description: limpiarDescripcion(primerValor(row, ["short_description", "shortDescription", "short_desc", "description_short", "descripcion_corta"])),
       image: String(primerValor(row, ["image_path", "image", "imagen", "photo_url"])).trim(),
@@ -465,6 +476,7 @@ async function crearCatalogoAjax(response) {
 
   const lines = [OUTPUT_FIELDS.join(";")];
   const sorted = [...products.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
+  if(!sorted.some(p=>/^\d+(?:[.,]\d{1,2})?$/.test(p.pvp)&&Number(p.pvp.replace(",","."))>0)) throw new Error("No hay PVP válidos en el catálogo filtrado");
   for (const product of sorted) {
     lines.push(OUTPUT_FIELDS.map((field) => product[field] ?? "").map(escaparCSV).join(";"));
   }
@@ -497,19 +509,12 @@ export async function handler(event) {
     return { ...response, headers: { ...response.headers, ...CORS_HEADERS } };
   }
 
+  const url = allowedFeedUrl(process.env.VISIOTECH_CSV_URL || "");
+  if (!url) return { statusCode: 503, headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, body: JSON.stringify({ ok: false, error: "El conector de Visiotech no está configurado" }) };
   const startedAt = Date.now();
   try {
-    const response = await fetch(CSV_URL, {
-      headers: {
-        "User-Agent": "HiperAjax-CatalogUpdater/2.0",
-        Accept: "text/csv,text/plain,*/*",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(60000),
-    });
-
-    if (!response.ok) throw new Error(`Proveedor HTTP ${response.status}`);
-    const result = await crearCatalogoAjax(response);
+    const snapshot=await loadVisiotechSnapshot({url,parseCatalog:crearCatalogoAjax,minRows:process.env.MONGODB_URI?1000:0,minProducts:process.env.MONGODB_URI?100:0});
+    const result=snapshot.result;
     const elapsedMs = Date.now() - startedAt;
 
     console.log(`[catalogo-remoto] ${result.products} AJAX de ${result.totalRows} filas en ${elapsedMs} ms`);
@@ -523,9 +528,10 @@ export async function handler(event) {
         "Cache-Control": "private, no-store",
         "Netlify-CDN-Cache-Control": "no-store",
         "X-HiperAjax-Products": String(result.products),
-        "X-HiperAjax-Source": "visiotech-csv-parse-stream",
+        "X-HiperAjax-Source": snapshot.source,
+        "X-HiperAjax-Backup-Saved": String(snapshot.backupSaved),
         "X-HiperAjax-Time-Ms": String(elapsedMs),
-        "X-HiperAjax-Generated-At": new Date().toISOString(),
+        "X-HiperAjax-Generated-At": snapshot.downloadedAt,
         "X-HiperAjax-Products-With-Cost": String(result.productsWithCost),
         "X-HiperAjax-Cost-Field": result.detectedCostField || "none",
         "X-HiperAjax-CSV-Headers": result.csvHeaders.join(",").slice(0, 1800),
@@ -542,7 +548,8 @@ export async function handler(event) {
       body: result.csv,
     };
   } catch (error) {
-    console.error("[catalogo-remoto]", error);
+    const detalle = detalleSeguro(error);
+    console.error("[catalogo-remoto]", detalle);
     return {
       statusCode: 502,
       headers: {
@@ -553,7 +560,7 @@ export async function handler(event) {
       body: JSON.stringify({
         ok: false,
         error: "No se pudo preparar el catálogo remoto Ajax",
-        detalle: String(error?.message || error),
+        detalle,
       }),
     };
   }

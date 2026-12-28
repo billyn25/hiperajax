@@ -13,31 +13,9 @@ const headers = {
 };
 const reply = (statusCode, body) => ({ statusCode, headers, body: JSON.stringify(body) });
 const digest = value => createHash('sha256').update(value).digest();
-function allowedUrl(value) {
-  try {
-    const url=new URL(value);
-    return url.protocol==='https:' && !url.username && !url.password && !url.port &&
-      (url.hostname==='visiotechsecurity.com' || url.hostname.endsWith('.visiotechsecurity.com')) ? url : null;
-  } catch { return null; }
-}
-async function fetchFeed(url,fetchCsv){
-  const origin=url.origin;
-  const signal=AbortSignal.timeout(49000);
-  for(let hop=0;hop<=3;hop++){
-    const response=await fetchCsv(url,{headers:{
-      'User-Agent':'HiperAjax-CatalogUpdater/2.0',
-      Accept:'text/csv,text/plain,*/*'
-    },redirect:'manual',cache:'no-store',signal});
-    if(![301,302,303,307,308].includes(response.status)) return response;
-    const location=response.headers.get('location');
-    if(response.body) await response.body.cancel();
-    if(!location) throw new Error();
-    const next=allowedUrl(new URL(location,url).href);
-    if(!next || next.origin!==origin) throw new Error();
-    url=next;
-  }
-  throw new Error();
-}
+import { allowedFeedUrl, fetchFeed } from '../lib/visiotech-feed.mjs';
+import { loadVisiotechSnapshot } from '../lib/visiotech-snapshot.mjs';
+import { crearCatalogoAjax } from './catalogo-remoto.mjs';
 export function clasificarDisponibilidad(value){
   const text=String(value??'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   if(/^(?:0+(?:[.,]0+)?|agotado|sin stock|out of stock|unavailable|no disponible|none|zero|no stock)$/.test(text)) return 'unavailable';
@@ -75,17 +53,17 @@ export async function leerIndice(response, {includeNetCost=false}={}) {
     }));
   }finally{input.destroy();parser.destroy();}
 }
-export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,originalCsvUrl='',includeNetCost=false}={}) {
+export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,originalCsvUrl='',includeNetCost=false,loadBackup=null}={}) {
   let snapshot=null,pending=null;
   async function load(url){
     const id=digest(url.href).toString('hex');
-    if(snapshot?.id===id && now()-snapshot.checkedAt<TTL) return snapshot;
+    if(snapshot?.id===id && (snapshot.source==='fallback'?now()-snapshot.loadedAt<5*60*1000:now()-snapshot.checkedAt<(loadBackup?6*60*60*1000:TTL))) return snapshot;
     if(pending?.id===id) return pending.promise;
     const promise=(async()=>{
-      const response=await fetchFeed(url,fetchCsv);
-      // Procesar el CSV completo en flujo, sin acumular todas sus celdas.
+      const backup=loadBackup?await loadBackup(url):null;
+      const response=backup?new Response(backup.raw,{headers:{'Content-Type':'text/csv'}}):await fetchFeed(url,fetchCsv);
       const indexedRows=await leerIndice(response,{includeNetCost});
-      snapshot={id,checkedAt:now(),rows:indexedRows};
+      snapshot={id,checkedAt:backup?Date.parse(backup.downloadedAt):now(),loadedAt:now(),source:backup?.source||'remote',backupSaved:backup?.backupSaved??false,rows:indexedRows};
       return snapshot;
     })();
     pending={id,promise};
@@ -94,7 +72,7 @@ export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,origi
   }
   return async function handler(event) {
     if(event.httpMethod!=='POST') return {...reply(405,{error:'Método no permitido.'}),headers:{...headers,Allow:'POST'}};
-    const url=allowedUrl(env.VISIOTECH_CSV_URL || originalCsvUrl);
+    const url=allowedFeedUrl(env.VISIOTECH_CSV_URL || originalCsvUrl);
     if(!url) return reply(503,{error:'El conector de Visiotech no está disponible.'});
     if(event.isBase64Encoded || typeof event.body!=='string' || event.body.length>1024) return reply(400,{error:'Búsqueda no válida.'});
     let q;
@@ -103,7 +81,7 @@ export function createHandler({env=process.env,fetchCsv=fetch,now=Date.now,origi
     try{
       const data=await load(url);
       const products=catalog.find(data.rows,q).map(({needle,...product})=>product);
-      return reply(200,{products,consultedAt:new Date(data.checkedAt).toISOString()});
+      return reply(200,{products,consultedAt:new Date(data.checkedAt).toISOString(),source:data.source,backupSaved:data.backupSaved});
     }catch{
       return reply(502,{error:'No se pudo leer el CSV del conector. Prueba más tarde.'});
     }
@@ -115,8 +93,7 @@ export async function handler(event) {
   const denied = await authFailure(event);
   if(denied) return denied;
   if(!productionHandler){
-    const {obtenerUrlCsvOriginal}=await import('./catalogo-remoto.mjs');
-    productionHandler=createHandler({originalCsvUrl:obtenerUrlCsvOriginal(),includeNetCost:true});
+    productionHandler=createHandler({includeNetCost:true,loadBackup:process.env.MONGODB_URI?(url=>loadVisiotechSnapshot({url,needRaw:true,parseCatalog:crearCatalogoAjax,minRows:1000,minProducts:100})):null});
   }
   return productionHandler(event);
 }

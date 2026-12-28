@@ -133,6 +133,22 @@ exports.handler = async function (event) {
 
   try {
     const body = JSON.parse(event.body || '{}');
+    // Rename is a field-only operation. Never replay a cached full document.
+    if (body.accion === 'renombrar') {
+      const mongoId = typeof body.mongoId === 'string' ? body.mongoId.trim() : '';
+      const identificador = typeof body.identificador === 'string' ? body.identificador.trim() : '';
+      if (!/^[0-9a-f]{24}$/i.test(mongoId) || !identificador || identificador.length > 250) {
+        return respuesta(400, { ok: false, mensaje: 'Identificador o presupuesto no válido' });
+      }
+      const client = await getClient();
+      const ahora = new Date();
+      const resultado = await client.db('hiperajax').collection('presupuestos').updateOne(
+        { _id: new ObjectId(mongoId) },
+        { $set: { identificador, updatedAt: ahora } }
+      );
+      if (!resultado.matchedCount) return respuesta(404, { ok: false, mensaje: 'No se encontró el presupuesto' });
+      return respuesta(200, { ok: true, operacion: 'renombrado', mongoId, identificador, updatedAt: ahora });
+    }
     const presupuestoEntrada = body.presupuesto || body;
     const mongoId = limpiarTexto(
       body.mongoId || presupuestoEntrada.mongoId || presupuestoEntrada._id,

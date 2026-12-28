@@ -189,6 +189,8 @@ remote.addEventListener('submit',async e=>{
       notice.textContent=data.error||'No se pudo buscar en el conector.';return;
     }
     render(Array.isArray(data.products)?data.products:[]);
+    const ts=Date.parse(data.consultedAt);
+    if(Number.isFinite(ts)){const date=new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'}).format(new Date(ts));notice.textContent+=(data.source==='fallback'?' · ⚠️ CSV de respaldo: ':' · CSV: ')+date+(data.source==='fallback'?' · precios y stock de esa fecha.':'');}
   }catch{if(id===searchId)notice.textContent='No se pudo buscar en el conector.';}
   finally{if(id===searchId){searching=false;action.disabled=false;}}
 });

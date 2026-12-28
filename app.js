@@ -215,6 +215,7 @@ window.HX_VISIO_BUDGET = {
 
 let hxCatalogoParaAsistente=[];
 window.HX_CATALOGO_ASISTENTE={
+  reload(){return cargarCatalogo();},
   rows(){return hxCatalogoParaAsistente.map(p=>({
     ref:p.name, brand:p.brand, pvp:p.pvp, description:p.description||p.short_description, family:p.family,
     related_products:p.related_products, stock:hxEstadoAsistente(p)
@@ -253,7 +254,12 @@ function normaliza(s){ return String(s||'').toLowerCase().normalize('NFD').repla
    Única entrada de búsqueda de producto para Inicio y Catálogo.
    Explorer usa el mismo HXA_COMMON_SEARCH.rank() sobre su subconjunto.
    ===================================================== */
+function hxPvpPendiente(ref){
+  const key=hxRefProducto(ref);
+  return Boolean(key&&(window.HX_CATALOGO_PVP_PENDIENTE||[]).some(name=>hxRefProducto(name)===key));
+}
 function hxBuscarComun(term){
+  if(hxPvpPendiente(term))return [];
   const engine=window.HXA_COMMON_SEARCH || window.HXA_SEARCH_ENGINE;
   if(!engine || typeof engine.rows!=='function') return [];
   return engine.rows(productos,String(term||''),300);
@@ -1142,6 +1148,7 @@ function hxToastGlobal(text, type='ok'){
 }
 function addLinea(){
   const term = ($('#buscador').value || '').trim();
+  if(hxPvpPendiente(term)){hxToastGlobal('PVP no disponible para '+term+'. No se puede presupuestar automáticamente.','error');return;}
   let idx = null;
 
   if(term){
@@ -1683,6 +1690,8 @@ function datosPresupuesto(){
 }
 function aplicarPresupuesto(d){
   hxIdentificadorActual = String(d?.identificador || '').trim();
+  // Old detail documents must not inherit another draft's terms.
+  d = {...d, validez: d?.validez ?? '30', observaciones: d?.observaciones ?? ''};
   ['tienda','comercial','cliente','telefono','email','numero','fecha','estado','validez','observaciones','dtoGeneral','iva'].forEach(k=>{ if(d[k]!==undefined && $('#'+k)) $('#'+k).value=d[k]; });
   setTimeout(()=>window.dispatchEvent(new CustomEvent('hiperajax:identificador-cambiado')),0);
   lineas = Array.isArray(d.lineas) ? d.lineas.map(l=>{
@@ -2134,16 +2143,13 @@ async function pdf(presupuestoFuente=null){
   // Exportar un presupuesto guardado NO debe cargarlo en el editor.
   // Cuando se recibe presupuestoFuente, todos los datos del PDF se leen de esa
   // copia en memoria y el presupuesto abierto permanece completamente intacto.
-  const fuente = presupuestoFuente && typeof presupuestoFuente === 'object' ? presupuestoFuente : null;
-  const pdfLineas = fuente && Array.isArray(fuente.lineas) ? fuente.lineas : lineas;
+  let fuente = presupuestoFuente && typeof presupuestoFuente === 'object' ? presupuestoFuente : null;
+  let pdfLineas = fuente && Array.isArray(fuente.lineas) ? fuente.lineas : lineas;
   const pdfCampo = (id, fallback='') => {
     if(fuente) return fuente[id] ?? fallback;
     const el = $('#'+id);
     return el ? (el.value ?? fallback) : fallback;
   };
-  const identificadorFuente = fuente
-    ? String(fuente.identificador || '').trim()
-    : String(window.HX_GET_IDENTIFICADOR_ACTUAL?.() || '').trim();
 
   // Si no hay productos reales, no abre ni genera ningún PDF.
   const tieneProductos = Array.isArray(pdfLineas) && pdfLineas.some(l => l && !l.separador && l.tipo !== 'separador');
@@ -2164,6 +2170,19 @@ async function pdf(presupuestoFuente=null){
     }catch(_error){}
   }
 
+  // Reserve the iOS PDF tab synchronously, then hydrate an old cached summary.
+  if(fuente && window.HX_CLOUD_GET_DETALLE && (fuente.mongoId||fuente.id) && (fuente.detalleNecesario||fuente.validez==null||fuente.observaciones==null)){
+    try{
+      fuente=await window.HX_CLOUD_GET_DETALLE(fuente.mongoId||fuente.id);
+      pdfLineas=fuente.lineas;
+      if(!Array.isArray(pdfLineas)||!pdfLineas.some(l=>l&&!l.separador&&l.tipo!=='separador')){
+        pdfWindow?.close();alert('Añade al menos un producto antes de generar el PDF.');return;
+      }
+    }catch(error){pdfWindow?.close();alert('No se pudo leer el presupuesto guardado. No se ha generado el PDF.');return;}
+  }
+  const identificadorFuente = fuente
+    ? String(fuente.identificador || '').trim()
+    : String(window.HX_GET_IDENTIFICADOR_ACTUAL?.() || '').trim();
   const { jsPDF } = window.jspdf || {};
   if(!jsPDF || typeof jsPDF !== 'function' || typeof jsPDF.API?.autoTable !== 'function'){
     try{ pdfWindow?.close(); }catch(_error){}
@@ -2578,7 +2597,7 @@ metaProducto164 = function(p){
    - Parser acepta ;, tabuladores, columnas extra y líneas pegadas simples.
    - Descripciones existentes se mantienen.
    ===================================================== */
-function parseCSVRobusto175(txt){
+function parseCSVRobusto175(txt, proveedorFiltrado=false){
   txt = String(txt || '').replace(/^\uFEFF/, '').replace(/\r/g, '').trim();
   if(!txt) return [];
 
@@ -2637,7 +2656,7 @@ function parseCSVRobusto175(txt){
   if(hasHeader){
     idxName = find(['name','nombre','producto','referencia','codigo','ref','sku']);
     idxBrand = find(['brand','marca','fabricante','manufacturer']);
-    idxPvp = find(['pvp','precio','price','importe','tarifa','retailprice']);
+    idxPvp = find(proveedorFiltrado ? ['pvp'] : ['pvp','precio','price','importe','tarifa','retailprice']);
     idxDescription = find(['description','descripcion','detalle','texto']);
     idxShortDescription = find(['shortdescription','descripcioncorta','shortdesc','desccorta','descriptionshort']);
     idxImage = find(['image','imagen','foto','photourl','imageurl','urlimagen','imagepath']);
@@ -2701,7 +2720,7 @@ function parseCSVRobusto175(txt){
 
     const brand = idxBrand >= 0 ? String(cols[idxBrand] || '').trim() : '';
     let pvpRaw = idxPvp >= 0 ? cols[idxPvp] : '';
-    if(!pvpRaw || !String(pvpRaw).match(/[0-9]/)){
+    if(!proveedorFiltrado && (!pvpRaw || !String(pvpRaw).match(/[0-9]/))){
       for(let i=cols.length-1; i>=0; i--){
         if(String(cols[i]).match(/^[€\s]*[0-9]+(?:[.,][0-9]+)?\s*€?$/)){
           pvpRaw = cols[i];
@@ -2709,8 +2728,9 @@ function parseCSVRobusto175(txt){
         }
       }
     }
-    let pvp = numero(pvpRaw);
-    if(!Number.isFinite(pvp)) pvp = 0;
+    // El proveedor tiene un campo PVP explícito: no inferirlo de otra columna.
+    let pvp = proveedorFiltrado ? (/^\d+(?:[.,]\d{1,2})?$/.test(String(pvpRaw||'').trim()) ? Number(String(pvpRaw).replace(',','.')) : 0) : numero(pvpRaw);
+    if(!Number.isFinite(pvp) || (proveedorFiltrado && pvp<=0)) pvp = 0;
 
     const read = index => index >= 0 ? String(cols[index] || '').trim() : '';
     let attributes = {};
@@ -3019,10 +3039,10 @@ function hxUnirCatalogos(base, manual){
   return [...mapa.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'));
 }
 
-const HX_CATALOGO_VERSION='v7';
+const HX_CATALOGO_VERSION='v8';
 const HX_CATALOGO_LOCAL_KEY='hx_catalogo_remoto_csv_'+HX_CATALOGO_VERSION;
-const HX_CATALOGO_LOCAL_OLD_KEYS=['hx_catalogo_remoto_csv_v1','hx_catalogo_remoto_csv_v2','hx_catalogo_remoto_csv_v3','hx_catalogo_remoto_csv_v4','hx_catalogo_remoto_csv_v5_related'];
-const HX_CATALOGO_LOCAL_TTL=48*60*60*1000;
+const HX_CATALOGO_LOCAL_OLD_KEYS=['hx_catalogo_remoto_csv_v1','hx_catalogo_remoto_csv_v2','hx_catalogo_remoto_csv_v3','hx_catalogo_remoto_csv_v4','hx_catalogo_remoto_csv_v5_related','hx_catalogo_remoto_csv_v7'];
+// Last valid dated CSV remains useful offline; age is always shown.
 
 const HX_CATALOGO_BASELINE_KEY='hx_catalogo_refs_baseline_v1';
 const HX_CATALOGO_NEW_KEY='hx_catalogo_nuevos_v1';
@@ -3076,6 +3096,17 @@ async function hxActualizarProductosNuevos(lista){
 }
 
 
+function hxCSVFiltradoValido(csv){
+  const lines=String(csv||'').replace(/^\uFEFF/,'').split(/\r?\n/);
+  const campos=splitCSVLine(lines[0]||'',';').map(x=>x.trim().toLowerCase());
+  if(!['name','brand','pvp','description','related_products','precio_neto_compra'].every(x=>campos.includes(x))) return false;
+  const n=campos.indexOf('name'),price=campos.indexOf('pvp');
+  return lines.slice(1).some(l=>{
+    const row=splitCSVLine(l,';');
+    return Boolean(row[n]?.trim())&&/^\d+(?:[.,]\d{1,2})?$/.test(String(row[price]||'').trim())&&Number(String(row[price]).replace(',','.'))>0;
+  });
+}
+
 function hxCatalogoLocalLeer(){
   try{
     const raw=localStorage.getItem(HX_CATALOGO_LOCAL_KEY);
@@ -3083,7 +3114,7 @@ function hxCatalogoLocalLeer(){
     const data=JSON.parse(raw);
     const ts=Number(data?.ts)||0;
     const csv=String(data?.csv||'');
-    if(!ts || !csv || (Date.now()-ts)>=HX_CATALOGO_LOCAL_TTL){
+    if(!ts || !csv || ts>Date.now() || !hxCSVFiltradoValido(csv)){
       localStorage.removeItem(HX_CATALOGO_LOCAL_KEY);
       return null;
     }
@@ -3091,63 +3122,55 @@ function hxCatalogoLocalLeer(){
   }catch(_error){ return null; }
 }
 
-function hxCatalogoLocalGuardar(csv){
+function hxCatalogoLocalGuardar(csv,generatedAt){
   try{
+    const ts=Date.parse(generatedAt);if(!Number.isFinite(ts)||ts>Date.now()||!hxCSVFiltradoValido(csv))return;
+    const old=hxCatalogoLocalLeer();if(old&&old.ts>ts)return;
+    localStorage.setItem(HX_CATALOGO_LOCAL_KEY,JSON.stringify({ts,csv:String(csv||'')}));
     HX_CATALOGO_LOCAL_OLD_KEYS.forEach(key=>localStorage.removeItem(key));
-    localStorage.setItem(HX_CATALOGO_LOCAL_KEY,JSON.stringify({ts:Date.now(),csv:String(csv||'')}));
   }catch(_error){}
 }
 
+function hxFechaCopiaCatalogo(value){
+  const ts=Date.parse(value);return Number.isFinite(ts)?new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'}).format(new Date(ts)):'fecha desconocida';
+}
 async function hxLeerCSV(url){
-  const esFuncionCatalogo = String(url || '').includes('/.netlify/functions/catalogo-remoto');
-
-  if(esFuncionCatalogo){
-    const local=hxCatalogoLocalLeer();
-    if(local){
-      const ageSeconds=Math.floor((Date.now()-local.ts)/1000);
-      window.HX_CATALOGO_CACHE={
-        age:ageSeconds,
-        cacheStatus:'browser-local',
-        generatedAt:new Date(local.ts).toISOString(),
-        productsWithCost:0,
-        costField:'',
-        cached:true,
-        local:true
-      };
-      return local.csv;
+  const esFuncionCatalogo=String(url||'').includes('/.netlify/functions/catalogo-remoto');
+  const finalUrl=esFuncionCatalogo?url:`${url}${url.includes('?')?'&':'?'}v=${Date.now()}`;
+  try{
+    const r=await fetch(finalUrl,{cache:'no-store'});if(!r.ok)throw new Error(`HTTP ${r.status}`);
+    const text=await r.text();if(/^\s*(?:<!doctype\s+html|<html\b)/i.test(text))throw new Error('Respuesta HTML en lugar de CSV');
+    if(esFuncionCatalogo){
+      if(!hxCSVFiltradoValido(text))throw new Error('El proveedor no devolvió un catálogo CSV válido');
+      const generatedAt=String(r.headers.get('x-hiperajax-generated-at')||'').trim();
+      const source=String(r.headers.get('x-hiperajax-source')||'remote').trim();
+      const ts=Date.parse(generatedAt);
+      if(!Number.isFinite(ts)||ts>Date.now())throw new Error('CSV sin fecha válida de descarga');
+      const local=hxCatalogoLocalLeer();
+      if(local&&local.ts>ts){
+        window.HX_CATALOGO_CACHE={source:'browser',local:true,cached:true,generatedAt:new Date(local.ts).toISOString(),age:Math.floor((Date.now()-local.ts)/1000)};return local.csv;
+      }
+      window.HX_CATALOGO_CACHE={source,age:Math.floor((Date.now()-ts)/1000),generatedAt,cached:source!=='remote',local:false,backupSaved:r.headers.get('x-hiperajax-backup-saved')==='true',productsWithCost:Number(r.headers.get('x-hiperajax-products-with-cost')||0),costField:String(r.headers.get('x-hiperajax-cost-field')||'')};
+      hxCatalogoLocalGuardar(text,generatedAt);
     }
+    return text;
+  }catch(e){
+    if(esFuncionCatalogo){const local=hxCatalogoLocalLeer();if(local){window.HX_CATALOGO_CACHE={source:'browser',local:true,cached:true,generatedAt:new Date(local.ts).toISOString(),age:Math.floor((Date.now()-local.ts)/1000)};return local.csv;}}
+    throw e;
   }
-
-  const finalUrl = esFuncionCatalogo ? url : `${url}${url.includes('?') ? '&' : '?'}v=${Date.now()}`;
-  const r = await fetch(finalUrl, {cache: esFuncionCatalogo ? 'default' : 'no-store'});
-  if(!r.ok) throw new Error(`HTTP ${r.status} en ${url}`);
-
-  const text=await r.text();
-
-  if(esFuncionCatalogo){
-    const age = Number(r.headers.get('age') || 0);
-    const cacheStatus = String(r.headers.get('cache-status') || r.headers.get('x-nf-cache') || '').trim();
-    const generatedAt = String(r.headers.get('x-hiperajax-generated-at') || '').trim();
-    const productsWithCost = Number(r.headers.get('x-hiperajax-products-with-cost') || 0);
-    const costField = String(r.headers.get('x-hiperajax-cost-field') || '').trim();
-    window.HX_CATALOGO_CACHE = {
-      age: Number.isFinite(age) ? age : 0,
-      cacheStatus,
-      generatedAt,
-      productsWithCost,
-      costField,
-      cached: age > 0 || /hit/i.test(cacheStatus),
-      local:false
-    };
-    hxCatalogoLocalGuardar(text);
-    console.info('[Catálogo Netlify]', window.HX_CATALOGO_CACHE);
-  }
-  return text;
 }
 
-async function cargarCatalogo(){
+let hxCatalogoCargaActiva=null;
+function cargarCatalogo(){
+  if(!hxCatalogoCargaActiva) hxCatalogoCargaActiva=hxCargarCatalogoUnaVez().finally(()=>{hxCatalogoCargaActiva=null;});
+  return hxCatalogoCargaActiva;
+}
+async function hxCargarCatalogoUnaVez(){
   let origen = 'remoto + manual';
   const prev = $('#previewProducto');
+  const estadoCatalogo = $('#hxCatalogoEstado');
+  if(estadoCatalogo)estadoCatalogo.textContent='Comprobando catálogo Visiotech…';
+  window.HX_CATALOGO_CACHE=null;
   let avisoLento = null;
 
   if(prev){
@@ -3163,19 +3186,30 @@ async function cargarCatalogo(){
       baseTxt = await hxLeerCSV('/.netlify/functions/catalogo-remoto?v='+HX_CATALOGO_VERSION);
     }catch(errorRemoto){
       console.warn('Catálogo remoto no disponible; se usa la copia local.', errorRemoto);
-      baseTxt = await hxLeerCSV(CSV_URL);
-      origen = 'copia local + manual';
+      try{
+        baseTxt = await hxLeerCSV(CSV_URL);
+        origen = 'copia local + manual';
+      }catch(_errorLocal){
+        baseTxt='';
+        origen='solo manual';
+      }
     }
 
     let manualTxt = '';
     try{ manualTxt = await hxLeerCSV('./catalogo_manual.csv'); }
     catch(errorManual){ console.warn('No se pudo cargar catalogo_manual.csv.', errorManual); }
 
-    const base = parseCSVRobusto175(baseTxt);
+    // Tanto la función como la copia del proveedor deben respetar PVP explícito.
+    const base = parseCSVRobusto175(baseTxt,true);
+    const pendientes = base.filter(p=>!(p.pvp>0));
+    const pendientesRefs = new Set(pendientes.map(p=>String(p.name).trim().toUpperCase()));
+    window.HX_CATALOGO_PVP_PENDIENTE = pendientes.map(p=>p.name);
     hxCatalogoParaAsistente = origen==='remoto + manual'?base.slice():[];
-    const manual = manualTxt ? parseCSVRobusto175(manualTxt) : [];
+    // Las filas pendientes no pueden entrar por Explorer, buscador, rápido ni compatibles.
+    // Mantener las referencias manuales independientes, sin sustituir el PVP proveedor ausente.
+    const manual = (manualTxt ? parseCSVRobusto175(manualTxt) : []).filter(p=>!pendientesRefs.has(String(p.name).trim().toUpperCase()));
     hxCostesVisioCoincidentes=hxIndexarCostesVisioCoincidentes(origen==='remoto + manual'?base:[]);
-    productos = hxUnirCatalogos(base, manual);
+    productos = hxUnirCatalogos(base.filter(p=>p.pvp>0), manual);
     window.HX_CATALOGO_ORIGEN = origen;
     if(productos.length) window.dispatchEvent(new Event('hx:price-catalog-ready'));
     try{
@@ -3187,7 +3221,7 @@ async function cargarCatalogo(){
       };
       console.info('[Compatibles] related_products cargados:', window.HX_RELATED_DIAGNOSTIC);
     }catch(_error){}
-    await hxActualizarProductosNuevos(productos);
+    if(origen==='remoto + manual' && !pendientes.length && ['remote','cache'].includes(window.HX_CATALOGO_CACHE?.source)) await hxActualizarProductosNuevos(productos);
     if(!productos.length) throw new Error('Catálogo vacío o columnas no reconocidas');
     try{
       window.HX_EXPLORER_PRO?.resetCache?.();
@@ -3196,9 +3230,11 @@ async function cargarCatalogo(){
   }catch(e){
     productos = [];
     hxCatalogoParaAsistente=[];
+    window.HX_CATALOGO_PVP_PENDIENTE=[];
     hxCostesVisioCoincidentes.clear();
     const msg = 'No se pudo cargar el catálogo remoto ni la copia local.';
     if(prev) prev.textContent = msg;
+    if(estadoCatalogo)estadoCatalogo.textContent=msg;
     console.error('Error cargando catálogo:', e);
     cargarSelect();
     renderRecientes();
@@ -3212,13 +3248,17 @@ async function cargarCatalogo(){
   if(prev){
     if(origen === 'remoto + manual'){
       const c = window.HX_CATALOGO_CACHE || {};
-      const minutos = Math.max(0, Math.floor((Number(c.age)||0) / 60));
-      const cacheTxt = c.cached ? `caché Netlify · ${minutos} min` : 'actualizado ahora · caché iniciada';
-      prev.textContent = `✅ ${productos.length} productos · ${cacheTxt}.`;
-      prev.title = c.generatedAt ? `CSV generado: ${c.generatedAt}` : 'La caché del catálogo se conserva hasta 48 horas.';
+      const pendientes=window.HX_CATALOGO_PVP_PENDIENTE||[];
+      const fallback=['fallback','browser'].includes(c.source);
+      const tipo=fallback?'⚠️ Conector no disponible · CSV de respaldo':c.source==='cache'?'✅ CSV guardado':'✅ CSV descargado';
+      prev.textContent = `${tipo} · ${hxFechaCopiaCatalogo(c.generatedAt)} · ${productos.length} productos.${fallback?' Precios y stock de esa fecha; verifica antes de confirmar.':''}${pendientes.length?' '+pendientes.length+' referencias con PVP pendiente, no disponibles para presupuestar.':''}${c.source==='remote'&&!c.backupSaved?' Respaldo del servidor pendiente; copia en este dispositivo.':''}`;
+      prev.title = pendientes.length ? `PVP pendiente: ${pendientes.join(', ')}` : `Fecha de descarga: ${c.generatedAt||'desconocida'}`;
+    }else if(origen==='solo manual'){
+      prev.textContent = `⚠️ Conector Visiotech no disponible. ${productos.length} referencias manuales; el asistente requiere el catálogo del proveedor.`;
     }else{
-      prev.textContent = `⚠️ ${productos.length} productos cargados (copia local + manual).`;
+      prev.textContent = `⚠️ ${productos.length} productos cargados (copia local + manual, fecha no verificada).`;
     }
+    if(estadoCatalogo&&estadoCatalogo!==prev){estadoCatalogo.textContent=prev.textContent;estadoCatalogo.title=prev.title;prev.textContent='Selecciona un producto para ver su precio.';}
   }
   window.HX_CATALOGO_ORIGEN = origen;
 
@@ -4230,7 +4270,7 @@ descripcionProducto = function(p){
 let catalogLetter193 = '';
 const pintarCatalogPanel_PRE193 = pintarCatalogPanel;
 pintarCatalogPanel = function(term=catalogTerm){
-  ensureAlphabet193();
+  if(typeof ensureAlphabet193==='function') ensureAlphabet193();
   pintarCatalogPanel_PRE193(term);
 };
 
@@ -4240,7 +4280,7 @@ const abrirCatalogo_PRE193 = typeof abrirCatalogo === 'function' ? abrirCatalogo
 if(abrirCatalogo_PRE193){
   abrirCatalogo = function(){
     catalogLetter193 = '';
-    ensureAlphabet193();
+    if(typeof ensureAlphabet193==='function') ensureAlphabet193();
     document.querySelectorAll('.az-chip').forEach(b => b.classList.toggle('active', b.dataset.letter === ''));
     return abrirCatalogo_PRE193.apply(this, arguments);
   };
@@ -4248,7 +4288,7 @@ if(abrirCatalogo_PRE193){
 
 document.addEventListener('DOMContentLoaded',()=>{
   try{
-    ensureAlphabet193();
+    if(typeof ensureAlphabet193==='function') ensureAlphabet193();
   }catch(e){}
 });
 const resolverDesdeInput_BASE194 = resolverDesdeInput;
@@ -5716,6 +5756,20 @@ function hxInitPriceControl(){
 // Mantener el control actualizado tras abrir, guardar, importar o borrar presupuestos.
 function hxRefreshPriceControlSoon(){
   setTimeout(()=>{
+    if(window.HX_CATALOGO_ORIGEN==='solo manual'||window.HX_CATALOGO_PVP_PENDIENTE?.length){
+      const status=hxEnsureCatalogDiagnosticUI();
+      status.classList.remove('is-checking','is-ok','is-warn','is-error');
+      status.classList.add('is-warn');
+      status.textContent='Catálogo parcial';
+      status.title=window.HX_CATALOGO_PVP_PENDIENTE?.length?'Algunas referencias no tienen PVP válido: '+window.HX_CATALOGO_PVP_PENDIENTE.join(', '):'Sin catálogo Visiotech no se pueden verificar los precios';
+      status.removeAttribute('role');
+      status.removeAttribute('tabindex');
+      status.removeAttribute('aria-haspopup');
+      status.setAttribute('aria-label','Catálogo parcial: precios de Visiotech sin verificar');
+      status.hidden=false;
+      window.HX_CATALOGO_DIAGNOSTICO=null;
+      return;
+    }
     if(Array.isArray(productos) && productos.length) hxDiagnosticarCatalogo({abrirSiHayAvisos:false,avisarToast:true});
   },40);
 }
@@ -6045,6 +6099,20 @@ document.addEventListener('DOMContentLoaded', hxInitPriceControl,{once:true});
     return hxCloudCargando413;
   }
 
+  async function hxDetalleCloud413(mongoId){
+    const id=String(mongoId||'').trim();
+    if(!id) throw new Error('Selecciona un presupuesto.');
+    const cached=hxCloudLista413.find(p=>String(p?.mongoId||p?.id||'')===id)||null;
+    if(cached && !cached.detalleNecesario && Array.isArray(cached.lineas) && cached.validez!=null && cached.observaciones!=null) return {...cached,id,mongoId:id};
+    // Legacy session cache lacks the terms. Read only the chosen document.
+    const res=await fetch(`${HX_LEER_ENDPOINT_413}?id=${encodeURIComponent(id)}`,{cache:'no-store'});
+    const out=await res.json().catch(()=>null);
+    if(!res.ok || !out?.ok || !out.presupuesto) throw new Error(out?.mensaje || out?.error || `Error ${res.status}`);
+    const detalle={...out.presupuesto,id,mongoId:id,validez:out.presupuesto.validez??'30',observaciones:out.presupuesto.observaciones??''};
+    const pos=hxCloudLista413.findIndex(p=>String(p.mongoId)===id);
+    if(pos>=0){hxCloudLista413[pos]=hxNormalizarResumen413(detalle);hxCloudGuardarSesion413();}
+    return detalle;
+  }
   async function hxAbrirCloud413(mongoId){
     const id=String(mongoId||'').trim();
     if(!id){ hxMensajeCloud413('Selecciona un presupuesto.',true); return; }
@@ -6052,18 +6120,7 @@ document.addEventListener('DOMContentLoaded', hxInitPriceControl,{once:true});
     const hxRecoveryStarted=Date.now();
     window.HX_LOADING_SHOW?.('Recuperando presupuesto...');
     try{
-      // La lista del gestor ya contiene el documento completo, incluidas sus líneas.
-      // Se recupera desde memoria de forma inmediata y solo se consulta MongoDB como respaldo.
-      let presupuesto=hxCloudLista413.find(p=>String(p?.mongoId||p?.id||'')===id)||null;
-
-      if(!presupuesto || !Array.isArray(presupuesto.lineas)){
-        const res=await fetch(`${HX_LEER_ENDPOINT_413}?id=${encodeURIComponent(id)}`,{cache:'no-store'});
-        const out=await res.json().catch(()=>null);
-        if(!res.ok || !out?.ok || !out.presupuesto) throw new Error(out?.mensaje || out?.error || `Error ${res.status}`);
-        presupuesto={...out.presupuesto,id,mongoId:id};
-      }else{
-        presupuesto={...presupuesto,id,mongoId:id};
-      }
+      const presupuesto=await hxDetalleCloud413(id);
 
       aplicarPresupuesto(presupuesto);
       window.HX_ACTIVE_BUDGET_ID=id;
@@ -6112,6 +6169,7 @@ document.addEventListener('DOMContentLoaded', hxInitPriceControl,{once:true});
   },true);
 window.HX_RECARGAR_PRESUPUESTOS=hxCargarListaCloud413;
   window.HX_ABRIR_PRESUPUESTO=hxAbrirCloud413;
+  window.HX_CLOUD_GET_DETALLE=hxDetalleCloud413;
   window.HX_CLOUD_GET_PRESUPUESTO=id=>hxCloudLista413.find(p=>String(p?.mongoId||p?.id||'')===String(id||''))||null;
   window.HX_CLOUD_UPSERT_PRESUPUESTO=presupuesto=>{
     const normalizado=hxNormalizarResumen413(presupuesto);
@@ -6149,8 +6207,8 @@ window.HX_RECARGAR_PRESUPUESTOS=hxCargarListaCloud413;
     setTimeout(()=>{el.classList.remove('show');setTimeout(()=>el.remove(),220);},1800);
   }
 
-  async function hxRenombrarCloud414(){
-    const id=String(document.getElementById('presupuestosGuardados')?.value||window.HX_ACTIVE_BUDGET_ID||'').trim();
+  async function hxRenombrarCloud414(mongoId){
+    const id=String(mongoId||document.getElementById('presupuestosGuardados')?.value||window.HX_ACTIVE_BUDGET_ID||'').trim();
     if(!id){hxToast414('Selecciona un presupuesto.',true);return;}
     try{
       const actualDoc=window.HX_CLOUD_GET_PRESUPUESTO?.(id);
@@ -6160,12 +6218,14 @@ window.HX_RECARGAR_PRESUPUESTOS=hxCargarListaCloud413;
       const value=prompt('Nombre o identificador del presupuesto:',sugerido);
       if(value===null)return;
       const identificador=value.trim();
-      if(!identificador){hxToast414('Escribe un identificador.',true);return;}
-      const presupuesto={...actualDoc,identificador,mongoId:id,versionApp:'4.2.16'};
-      const saveRes=await fetch(HX_GUARDAR_414,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mongoId:id,presupuesto})});
+      if(!identificador || identificador.length>250){hxToast414('Escribe un identificador de hasta 250 caracteres.',true);return;}
+      if(identificador===actual) return;
+      const saveRes=await fetch(HX_GUARDAR_414,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accion:'renombrar',mongoId:id,identificador})});
       const saveOut=await saveRes.json().catch(()=>null);
-      if(!saveRes.ok||!saveOut?.ok) throw new Error(saveOut?.mensaje||saveOut?.error||`Error ${saveRes.status}`);
-      window.HX_CLOUD_UPSERT_PRESUPUESTO?.({...presupuesto,updatedAt:saveOut.updatedAt||new Date().toISOString()});
+      if(!saveRes.ok||!saveOut?.ok||saveOut.operacion!=='renombrado'||saveOut.mongoId!==id||saveOut.identificador!==identificador) throw new Error(saveOut?.mensaje||saveOut?.error||`Error ${saveRes.status}`);
+      // Merge into the current cache, never replay the snapshot from before the request.
+      const currentDoc=window.HX_CLOUD_GET_PRESUPUESTO?.(id);
+      if(currentDoc) window.HX_CLOUD_UPSERT_PRESUPUESTO?.({...currentDoc,identificador,updatedAt:saveOut.updatedAt,detalleNecesario:true});
       // Renombrar desde el gestor modifica el documento guardado, no el editor
       // actual salvo que sea exactamente el presupuesto recuperado.
       if(String(window.HX_ACTIVE_BUDGET_ID||'')===id) hxIdentificadorActual=identificador;
@@ -6251,8 +6311,9 @@ window.HX_RECARGAR_PRESUPUESTOS=hxCargarListaCloud413;
       // Duplicar utiliza el mismo guardado estable que los presupuestos nuevos.
       // Se envía una copia completa SIN mongoId: MongoDB genera solo el número;
       // el identificador escrito viaja como dato normal y no puede sustituirse.
+      const detalle=window.HX_CLOUD_GET_DETALLE ? await window.HX_CLOUD_GET_DETALLE(mongoId) : origen;
       const copiaParaGuardar={
-        ...origen,
+        ...detalle,
         id:undefined,
         _id:undefined,
         mongoId:null,
@@ -6486,14 +6547,12 @@ window.HX_RECARGAR_PRESUPUESTOS=hxCargarListaCloud413;
     hxEnsureIdentifier416();
     hxRefreshIdentifier416();
     $416('hxBudgetIdentifier416')?.addEventListener('click',()=>{
-      const id=hxSelectedId416();
+      const id=String(window.HX_ACTIVE_BUDGET_ID||'').trim();
       if(!id){hxToast416('Guarda o abre primero el presupuesto.',true);return;}
-      const sel=$416('presupuestosGuardados');
-      if(sel) sel.value=id;
       // El botón del modal queda deshabilitado al cerrarlo. Llamar a su .click()
       // no ejecuta nada; el lápiz debe invocar directamente el mismo renombrado.
       if(typeof window.HX_RENAME_ACTIVE_BUDGET==='function'){
-        window.HX_RENAME_ACTIVE_BUDGET();
+        window.HX_RENAME_ACTIVE_BUDGET(id);
       }else{
         hxToast416('No se pudo abrir la edición del identificador.',true);
       }
@@ -6629,6 +6688,12 @@ descripcionProducto = function(p){
     if(!panel) return;
     const results = hxBuscarComun(term);
     activeIndex = -1;
+    if(hxPvpPendiente(term)){
+      panel.dataset.firstIndex='';
+      panel.innerHTML=`<div class="catalog-empty" role="status">${escapeHtml(String(term).trim())} · PVP no disponible. No se puede presupuestar automáticamente.</div>`;
+      panel.classList.remove('hidden');
+      return;
+    }
     if(!String(term||'').trim() || !results.length){
       panel.classList.add('hidden');
       panel.innerHTML='';

@@ -32,7 +32,7 @@ export async function handler(event) {
         projection: {
           numero: 1, cliente: 1, telefono: 1, email: 1, tienda: 1, comercial: 1,
           fecha: 1, estado: 1, total: 1, lineas: 1, dtoGeneral: 1, iva: 1, identificador: 1,
-          guardado: 1, createdAt: 1, updatedAt: 1, duplicadoDe: 1
+          validez: 1, observaciones: 1, guardado: 1, createdAt: 1, updatedAt: 1, duplicadoDe: 1
         }
       })
       .sort({ updatedAt: -1, guardado: -1, createdAt: -1, _id: -1 })
@@ -55,6 +55,8 @@ export async function handler(event) {
       dtoGeneral: Number(doc.dtoGeneral) || 0,
       iva: Number(doc.iva) || 0,
       identificador: doc.identificador || "",
+      validez: doc.validez ?? "30",
+      observaciones: doc.observaciones ?? "",
       guardado: doc.guardado || null,
       createdAt: doc.createdAt || null,
       updatedAt: doc.updatedAt || null,
