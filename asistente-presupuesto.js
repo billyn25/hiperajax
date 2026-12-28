@@ -90,6 +90,9 @@ const detectorName={
 };
 // Classify the requested equipment role before matching catalogue words.
 const alarmSystem=/^(?:(?:sistemas?|equipos?)\s+de\s+(?:seguridad\s+|intrusion\s+)?alarmas?|alarmas?|panel(?:es)?\s+de\s+(?:control|alarma|intrusion)|central(?:es)?\s+(?:receptora(?:s)?|de alarma)|hub(?:\s*2(?:\s*plus)?)?)\b/;
+// A plain request for an alarm means its control panel, not every item
+// mentioning "alarma". Qualifiers below describe the system, not a sensor.
+const genericAlarmPanel=/^(?:alarmas?|(?:sistemas?|equipos?)\s+de\s+(?:seguridad\s+|intrusion\s+)?alarmas?|panel(?:es)?\s+de\s+(?:control|alarma|intrusion))(?:\s+(?:blanc[oa]s?|negr[oa]s?|inalambric[oa]s?|de intrusion))*(?:\s+(?:para|de)\s+(?:(?:el|la|mi|una?|nuestro|nuestra)\s+)?(?:casa|vivienda|piso|local|negocio|garaje|nave|oficina|chalet|apartamento))?$/;
 const alarmKit=/^(?:kit(?:s)?|pack(?:s)?)\b.*\b(?:alarma|ajax|hub\s*2)\b/;
 const requestLead=/^(?:(?:hola|buenas(?: tardes| dias| noches)?|quiero|querria|necesito|anadir|agregar|ponme|pon|mete|dame|presupuestame|me(?:\s+puedes)?\s+presupuestas?|un presupuesto(?: para| de)?|presupuesto(?: para| de)?|para presupuestar)[,:.!?\s]+)+/;
 function pastedRequest(value){
@@ -303,6 +306,7 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  const wantsKit=alarmKit.test(term);
  const cellularAlarm=alarmSystem.test(term)&&/\b(?:4g|2g)\b/.test(term);
  const basicAlarm=basicAlarmTerm.test(term);
+ const genericPanel=genericAlarmPanel.test(term);
  const asAlarmBase=(brand==='ajax'||cellularAlarm)&&alarmSystem.test(term)&&!wantsKit;
  const explicitHub=/\bhub\s*2\b|\bhub\s*plus\b/.test(term);
  const desc=p=>normalize(p.description+' '+p.family);
@@ -365,10 +369,10 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
   candidates=source.filter(p=>isProduct(p)&&normalize(p.brand)==='ajax'&&isCentral(p)&&(basicNeedsPhoto?hubPhotoRef:hubBasicRef).test(p.ref));
   pending=basicNeedsPhoto?'No encontré un Hub 2 compatible disponible en el catálogo filtrado.':'No encontré el Hub básico disponible en el catálogo filtrado.';
  }
- else if(asAlarmBase||/^(?:central(?:es)?|hub(?:\s*2(?:\s*plus)?)?|hubplus)\b/.test(term)){
+ else if(genericPanel||asAlarmBase||/^(?:central(?:es)?|hub(?:\s*2(?:\s*plus)?)?|hubplus)\b/.test(term)){
   kind='central';const h2=/\bhub\s*2\b/.test(term);const plus=/\bplus\b/.test(term);title=h2?'Central Hub 2'+(plus?' Plus':''):('Central de alarma'+(brand==='ajax'?' Ajax':''));
   if(cellularAlarm)title+=' · '+(/\b4g\b/.test(term)?'4G':'2G');
-  candidates=source.filter(p=>isProduct(p)&&isCentral(p)&&(!explicitHub||(h2&&(/^AJ-HUB2-/i.test(p.ref)&&!plus||/^AJ-HUB2PLUS-/i.test(p.ref)&&plus))||(!h2&&/^AJ-HUBPLUS-/i.test(p.ref))));
+  candidates=source.filter(p=>isProduct(p)&&isCentral(p)&&(!genericPanel||normalize(p.brand).startsWith('ajax'))&&(!explicitHub||(h2&&(/^AJ-HUB2-/i.test(p.ref)&&!plus||/^AJ-HUB2PLUS-/i.test(p.ref)&&plus))||(!h2&&/^AJ-HUBPLUS-/i.test(p.ref))));
  }
  else if(/^(?:sirenas?|teclados?|keypad|home\s*siren|street\s*siren)\b/.test(term)){
   const keypad=/^(?:teclados?|keypad)\b/.test(term);
@@ -516,7 +520,7 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  }
  if(required&&kind!=='humo'&&!(kind==='foto'&&required==='phod'))candidates=candidates.filter(p=>required==='2g'?!/-4g-/i.test(p.ref)&&/gprs/i.test(p.description):normalize(p.ref+' '+p.description).includes(required));
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
- if(kind==='central'&&cellularAlarm&&!/\b(?:autonom\w*|sin (?:luz|corriente|electricidad)|battery hub|(?<!sin )bateria)\b/.test(term))candidates=candidates.filter(p=>!/^AJ-HUBBP(?:-|$)/i.test(p.ref));
+ if(kind==='central'&&(cellularAlarm||genericPanel)&&!/\b(?:autonom\w*|sin (?:luz|corriente|electricidad)|battery hub|(?<!sin )bateria)\b/.test(term))candidates=candidates.filter(p=>!/^AJ-HUBBP(?:-|$)/i.test(p.ref));
  const typedExtra=p=>fire&&fire.wanted.length?fireFacts(p).sensors.length-fire.wanted.length:kind==='central'&&asAlarmBase&&!explicitHub&&!/^AJ-HUB2-/i.test(p.ref)?1:kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
  const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
  const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||(kind==='foto'&&!demand?.outside?Number(Boolean(facetas?.item(a).outside))-Number(Boolean(facetas?.item(b).outside)):0)||(kind==='foto'&&!demand?.demand?Number(Boolean(facetas?.item(a).demand))-Number(Boolean(facetas?.item(b).demand)):0)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
