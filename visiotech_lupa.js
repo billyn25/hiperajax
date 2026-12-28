@@ -97,7 +97,23 @@ const $=id=>document.getElementById(id);
 const dialog=$('hxlDialog'), query=$('hxlQuery'), list=$('hxlResults');
 const notice=$('hxlNotice'), detail=$('hxlDetail'), save=$('hxlSave'), emptyDetail=$('hxlEmptyDetail');
 const remote=$('hxlRemoteForm'), action=$('hxlSearch');
-let selected=null, selectedButton=null, searchId=0, searching=false;
+const loading=$('hxlLoading'), elapsed=$('hxlElapsed');
+let selected=null, selectedButton=null, searchId=0, searching=false, requestController=null, elapsedTimer=null;
+function setSearching(active){
+  searching=active;action.disabled=active;
+  loading.hidden=!active;list.setAttribute('aria-busy',String(active));
+  if(elapsedTimer!==null){clearInterval(elapsedTimer);elapsedTimer=null;}
+  if(active){
+    const started=performance.now();
+    const updateTime=()=>{elapsed.textContent=Math.floor((performance.now()-started)/1000)+' s';};
+    updateTime();elapsedTimer=setInterval(updateTime,500);
+  }
+}
+function invalidateSearch(){
+  ++searchId;
+  requestController?.abort();requestController=null;
+  setSearching(false);
+}
 const euro=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 const availability={
   available:['Disponible','available'],
@@ -158,14 +174,16 @@ function render(remoteResults=null){
   }
 }
 $('hxlOpen').addEventListener('click',()=>{
+  invalidateSearch();
   dialog.showModal();
   render();
   const touchOrCompact=window.matchMedia('(pointer: coarse), (max-width: 700px)').matches;
   (touchOrCompact ? $('hxlTitle') : query).focus({preventScroll:true});
 });
-$('hxlClose').addEventListener('click',()=>dialog.close());
+$('hxlClose').addEventListener('click',()=>{invalidateSearch();dialog.close();});
+dialog.addEventListener('close',()=>{if(!dialog.open)invalidateSearch();});
 query.addEventListener('input',()=>{
-  ++searchId;searching=false;action.disabled=false;
+  invalidateSearch();
   render();
 });
 remote.addEventListener('submit',async e=>{
@@ -176,12 +194,12 @@ remote.addEventListener('submit',async e=>{
     query.focus({preventScroll:true});
     return;
   }
-  const id=++searchId;searching=true;action.disabled=true;
+  const id=++searchId;requestController=new AbortController();setSearching(true);
   list.replaceChildren();resetSelection();notice.textContent='Buscando en Visiotech. La primera consulta puede tardar un poco…';
   try{
     const response=await fetch('/.netlify/functions/visiotech-lupa',{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({q:query.value.trim()}),cache:'no-store',credentials:'same-origin'
+      body:JSON.stringify({q:query.value.trim()}),cache:'no-store',credentials:'same-origin',signal:requestController.signal
     });
     const data=await response.json();
     if(id!==searchId)return;
@@ -192,7 +210,7 @@ remote.addEventListener('submit',async e=>{
     const ts=Date.parse(data.consultedAt);
     if(Number.isFinite(ts)){const date=new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'}).format(new Date(ts));notice.textContent+=(data.source==='fallback'?' · ⚠️ CSV de respaldo: ':' · CSV: ')+date+(data.source==='fallback'?' · precios y stock de esa fecha.':'');}
   }catch{if(id===searchId)notice.textContent='No se pudo buscar en el conector.';}
-  finally{if(id===searchId){searching=false;action.disabled=false;}}
+  finally{if(id===searchId){requestController=null;setSearching(false);}}
 });
 detail.addEventListener('submit',e=>{
   e.preventDefault();if(!selected||save.disabled||!detail.reportValidity())return;

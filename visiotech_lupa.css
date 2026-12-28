@@ -140,3 +140,26 @@ body:not(.light-mode) #hxlDialog{
   #hxlDialog .hxl-availability{font-size:10px}
   #hxlDialog #hxlSave{padding-inline:9px!important;font-size:12px}
 }
+
+/* Indeterminate while the server is working; the displayed time is real, not a fictitious percentage. */
+#hxlDialog .hxl-loading{
+  grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;gap:11px;padding-top:5px;
+}
+#hxlDialog .hxl-progress-track{
+  height:7px;border-radius:999px;background:var(--hx-neutral-bg);overflow:hidden;
+}
+#hxlDialog .hxl-progress-track span{
+  display:block;width:36%;height:100%;border-radius:inherit;
+  background:var(--hx-accent);animation:hxl-progress 1.15s ease-in-out infinite alternate;
+}
+#hxlDialog .hxl-elapsed{
+  min-width:3ch;text-align:right;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--hx-muted);
+}
+@keyframes hxl-progress{
+  0%{transform:translateX(0)}
+  100%{transform:translateX(177%)}
+}
+@media(prefers-reduced-motion:reduce){
+  #hxlDialog .hxl-progress-track span{animation:none;transform:none;margin-inline:auto;opacity:.65}
+}

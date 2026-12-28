@@ -11,7 +11,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="botones.css?v=HXQ-55">
   <link rel="stylesheet" href="quick_add.css?v=UI-COMPACT-1">
-  <link rel="stylesheet" href="visiotech_lupa.css?v=acceso-20261217-1">
+  <link rel="stylesheet" href="visiotech_lupa.css?v=carga-20261228">
   <style>
     @media (max-width: 680px) {
       .budget-card .section-head.budget-head-v2:has(#catalogHealth:not([hidden])) {
@@ -320,6 +320,10 @@
         <label for="hxlQuery">Referencia, marca o descripción</label>
         <input id="hxlQuery" type="search" enterkeyhint="search" autocomplete="off" placeholder="Ej.: UPS, RACK-WALL o extensor PoE" maxlength="100">
         <button id="hxlSearch" type="submit" class="primary">Buscar</button>
+        <div id="hxlLoading" class="hxl-loading" hidden>
+          <div class="hxl-progress-track" role="progressbar" aria-label="Consultando catálogo de Visiotech"><span aria-hidden="true"></span></div>
+          <span id="hxlElapsed" class="hxl-elapsed" aria-hidden="true">0 s</span>
+        </div>
       </form>
       <div class="hxl-workspace">
         <section class="hxl-list-panel" aria-label="Resultados de búsqueda">
@@ -369,6 +373,6 @@
   <script src="search_engine.js?v=partial-search-20261103-1"></script>
   <script src="explorer.js?v=rack-baterias-20261228"></script>
   <script src="quick_add.js?v=poe-20261215"></script>
-  <script src="visiotech_lupa.js?v=respaldo-20261228"></script>
+  <script src="visiotech_lupa.js?v=carga-20261228"></script>
 </body>
 </html>
