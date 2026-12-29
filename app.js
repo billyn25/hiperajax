@@ -220,8 +220,12 @@ window.HX_CATALOGO_ASISTENTE={
     ref:p.name, brand:p.brand, pvp:p.pvp, description:p.description||p.short_description, family:p.family,
     related_products:p.related_products, stock:hxEstadoAsistente(p)
   }));},
-  append(items){
-    if(!Array.isArray(items)||!items.length||items.length>20)return false;
+  append(items,plan){
+    this.lastError='';
+    if(!Array.isArray(items)||!items.length||items.length>20||typeof window.HXA_VALIDATE_PLAN!=='function')return false;
+    const validated=window.HXA_VALIDATE_PLAN(plan,this.rows());
+    if(!validated.ok){this.lastError=validated.reason;return false;}
+    if(validated.lines.length!==items.length||validated.lines.some((p,i)=>hxRefProducto(p.ref)!==hxRefProducto(items[i].ref)||p.qty!==items[i].qty||!hxPrecioIgual(p.pvp,items[i].pvp)))return false;
     const verified=[];
     for(const line of items){
       const matches=hxCatalogoParaAsistente.filter(p=>hxRefProducto(p.name)===hxRefProducto(line.ref));

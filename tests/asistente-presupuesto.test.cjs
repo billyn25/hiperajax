@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 global.ajaxFacetas=require('../facetas.js');
 global.ajaxCoincidencias=require('../coincidencias.js');
-const {parse,boxes}=require('../asistente-presupuesto.js');
+const {parse,boxes,validateDraftPlan}=require('../asistente-presupuesto.js');
 const p=(ref,description,stock='available',more={})=>({ref,description,stock,brand:'Ajax',pvp:99,family:'Ajax CCTV',...more});
 const white=p('AJ-BULLETCAM-8-W','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color blanco','available',{related_products:'AJ-JUNCTIONBOX-W'}),
 black=p('AJ-BULLETCAM-8-B','Cámara IP Bullet 8 Megapixel Ajax - Lente 2.8 mm - Color negro','available',{related_products:'AJ-JUNCTIONBOX-B'}),
@@ -35,16 +35,28 @@ test('Filtered bridge validates every line before adding and preserves existing 
  const src=fs.readFileSync(require.resolve('../app.js'),'utf8');
  const block=src.slice(src.indexOf('let hxCatalogoParaAsistente='),src.indexOf('function normaliza('));
  const empty={name:'Línea previa'};
- const lineas=[empty], w={};
+ const lineas=[empty], w={HXA_VALIDATE_PLAN:validateDraftPlan};
  const c=vm.createContext({window:w,lineas,hxRefProducto:s=>s.toUpperCase(),normaliza:s=>s.toLowerCase(),hxPrecioIgual:(x,y)=>x===y,hxDescripcionCortaProducto:p=>p.description,hxFamiliaAjax:()=>true,descuentoActual:()=>20,hxToastGlobal:()=>{},render:()=>{}});
  vm.runInContext(block,c);
- c.filtered=[{name:white.ref,description:white.description,pvp:99,stock:'high'},{name:wj.ref,description:wj.description,pvp:99,stock:'low'}];
+ c.filtered=[{name:white.ref,description:white.description,pvp:99,stock:'high',brand:white.brand,family:white.family,related_products:wj.ref},{name:wj.ref,description:wj.description,pvp:99,stock:'low',brand:wj.brand,family:wj.family}];
+ const plan=[{key:'camera',part:{kind:'camara',term:'cámara bullet 8 MP blanca'},selected:white,qty:5},{key:'box',parent:'camera',part:{kind:'caja-asociada',term:'caja asociada'},selected:wj,qty:5}];
  vm.runInContext('hxCatalogoParaAsistente=filtered;',c);
- assert.equal(w.HX_CATALOGO_ASISTENTE.append([{ref:white.ref,pvp:99,qty:5},{ref:wj.ref,pvp:90,qty:5}]),false);
+ assert.equal(w.HX_CATALOGO_ASISTENTE.append([{ref:white.ref,pvp:99,qty:5},{ref:wj.ref,pvp:90,qty:5}],plan),false);
  assert.deepEqual(lineas,[empty]);
- assert.equal(w.HX_CATALOGO_ASISTENTE.append([{ref:white.ref,pvp:99,qty:5},{ref:wj.ref,pvp:99,qty:5}]),true);
+ assert.equal(w.HX_CATALOGO_ASISTENTE.append([{ref:white.ref,pvp:99,qty:5},{ref:wj.ref,pvp:99,qty:5}],plan),true);
  assert.equal(lineas[0],empty);
  assert.deepEqual(lineas.slice(1).map(x=>[x.name,x.qty,x.dto]),[[white.ref,5,20],[wj.ref,5,20]]);
+ const origin=lineas.slice();
+ const items=[{ref:white.ref,pvp:99,qty:5},{ref:wj.ref,pvp:99,qty:5}];
+ assert.equal(w.HX_CATALOGO_ASISTENTE.append(items),false);
+ c.filtered[0].related_products='';c.filtered[1].related_products=white.ref;
+ assert.equal(w.HX_CATALOGO_ASISTENTE.append(items,plan),false);
+ assert.match(w.HX_CATALOGO_ASISTENTE.lastError,/compatibilidad/);
+ assert.deepEqual(lineas,origin);
+ c.filtered[0].related_products=wj.ref;c.filtered[1].related_products='';
+ c.filtered.push({name:'UNRELATED',description:'Pila',pvp:99,stock:'high'});
+ assert.equal(w.HX_CATALOGO_ASISTENTE.append(items,plan),true);
+ assert.equal(lineas.length,5);
 });
 test('The 1 TB disk summary never copies the long supplier description',()=>{
  const disk=p('HD1TB','Disco duro de 1 TB en formato 3.5" con interfaz SATA. '+ 'Texto largo del proveedor. '.repeat(60),'available',{brand:'Seagate'});

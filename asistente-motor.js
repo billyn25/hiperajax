@@ -21,6 +21,9 @@ function normalizeText(text){
  .replace(/\b(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d{1,2})\s+cortinas?(?=\s+(?:para |de )?(?:fuera|dentro|exterior(?:es)?|interior(?:es)?)\b)/gi,'$1 detectores de cortina')
  .replace(/\b((?:detector(?:es)?|sensor(?:es)?)\s+(?:de |tipo )?cortina)\s+(?:para |de )?(fuera|dentro)\b/gi,(_,head,zone)=>head+' '+(fold(zone)==='fuera'?'exterior':'interior'))
  .replace(omittedConnector,'$1 de $2')
+ .replace(/\b((?:detector(?:es)?|sensor(?:es)?|volum[eé]tricos?)(?:\s+(?:(?:de )?(?:movimiento|interior(?:es)?|exterior(?:es)?)))?)\s+que\s+(?:fotograf[ií]en?|(?:saquen?|hagan?|tomen?|capturen?)\s+fotos?)\b/gi,(_,head)=>head.replace(/^volum[eé]tricos?/i,'detectores de movimiento')+' con foto')
+ .replace(/\b(fotos?|imagenes?)\s+(?:(?:cuando (?:yo )?quiera|si (?:se lo|lo) pido)|cuando (?:se lo|lo) pida)\b/gi,'$1 bajo demanda')
+ .replace(/\b(?:no(?: quiero| necesito)?|sin)\s+(?:a petici[oó]n|(?:bajo|a) demanda)\b/gi,'sin foto bajo demanda')
  .replace(/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto|detector(?:es)?\s+foto)\b/gi,(match,offset,whole)=>{
   const tail=fold(whole.slice(offset+match.length).split(/[,;.!?]|\s+y\s+/i)[0]);
   return /\b(?:fotocelulas?|barreras?|crepuscular|luz ambiente|hikvision|safire|dahua|hiwatch|x-security|uniview|ezviz|reyee)\b/.test(tail)?match:'detectores con foto';
@@ -44,7 +47,6 @@ function movementIntent(part){
  const constraints=[e('kind','movement')];
  if(/\b(?:dentro|interior(?:es)?)\b/.test(t))constraints.push(e('zone','indoor'));
  if(/\b(?:fuera|exterior(?:es)?)\b/.test(t))constraints.push(e('zone','outdoor'));
- if(/\bdoble tecnologia\b/.test(t))constraints.push(e('dual',true));
  return constraints;
 }
 
@@ -99,7 +101,7 @@ function annotate(p,source){
  const motion=movementIntent(p);
  if(motion){constraints=motion;full=true;p={...p,kind:'movimiento',title:'Detector de movimiento',recommend:true};}
  else if(p.kind==='apertura'&&/^(?:detector(?:es)?|sensor(?:es)?|contacto(?:s)? magnetico(?:s)?)\s*(?:(?:de|para)\s+)?(?:las?\s+)?(?:apertura|puertas?|ventanas?)?(?:\s+con (?:vibracion|golpes?|impactos?|inclinacion))?(?:\s+(?:ajax|blanc[oa]s?|negr[oa]s?))*$/.test(t)){
-  constraints=[e('kind','door')];if(/\b(vibracion|golpes?|impactos?|inclinacion)\b/.test(t))constraints.push(e('vibration',true));full=true;
+  constraints=[e('kind','door')];full=true;
  } else if(p.kind==='central'&&/^central(?: de alarma)?(?: ajax)? 4g(?: (?:blanc[oa]|negr[oa]|ajax))*$/.test(t)){
   constraints=[e('kind','panel'),e('mobile','4g'),e('autonomous',false)];full=true;
  } else if(p.kind==='cortina'&&/^(?:detector(?:es)?|sensor(?:es)?) (?:de |tipo )?cortina(?: (?:para|de|exterior(?:es)?|interior(?:es)?|fuera|dentro|outdoor|indoor|sin|camara|foto(?:s)?|ajax|blanc[oa]s?|negr[oa]s?|doble|tecnologia))*$/.test(t)){
@@ -108,11 +110,6 @@ function annotate(p,source){
   if(outside&&inside)return {...p,choices:[],recommend:false,pending:'¿Detector de cortina de interior o de exterior?'};
   if(outside)constraints.push(e('zone','outdoor'));
   if(inside)constraints.push(e('zone','indoor'));
-  if(/\bdoble tecnologia\b/.test(t)){
-   // The two directions of DualCurtain are not two detection technologies.
-   if(/\bsin doble tecnologia\b/.test(t))return {...p,choices:[],recommend:false,pending:'No tengo confirmada una alternativa de cortina sin doble tecnología. Indica el modelo.'};
-   constraints.push(e('dual',true));
-  }
   p={...p,recommend:true};
  } else if(p.kind==='disco'){
   const s=ajaxFacetas.storage(t);
@@ -210,7 +207,7 @@ function refineDetector(previous,answer,selected){
  const isMotion=['movimiento','foto','combi-alarma','detector-ambiguo'].includes(previous.kind);
  if(seen.has('glass')&&!isMotion)return {error:'¿Quieres un detector de rotura de cristal o uno combinado con movimiento?'};
  if(seen.has('vibration')&&previous.kind!=='apertura')return {error:'¿Te refieres a un detector de apertura con vibración o a otro detector?'};
- if(seen.has('dual')&&!isMotion)return {error:'¿Te refieres a un volumétrico de doble tecnología?'};
+ if(seen.has('dual')&&!isMotion&&previous.kind!=='cortina')return {error:'¿Te refieres a un volumétrico de doble tecnología?'};
  const inferZone=['foto','movimiento','cortina'].includes(previous.kind);
  const priorColour=prior.match(/\b(blanc[oa]s?|negr[oa]s?)\b/)?.[0],priorZone=p.outside?'exterior':p.inside?'interior':inferZone&&picked?.outside?'exterior':inferZone&&picked?.inside?'interior':'';
  const zone=outside?'exterior':inside?'interior':priorZone;
@@ -219,7 +216,8 @@ function refineDetector(previous,answer,selected){
  const brand=previous.brand||(/\bajax\b/.test(prior)?'ajax':'');
  const motionPhoto=(previous.kind==='foto'||p.photo||picked?.photo||photoChange)&&!noPhoto.test(a);
  const curtain=previous.kind==='cortina'||p.curtain||picked?.curtain;
- const dual=seen.has('dual')?!noDual.test(a):/\bdoble tecnologia\b/.test(prior)||/MOTIONPROTECTPLUS/.test(selected?.ref||'');
+ const priorNoDual=noDual.test(prior);
+ const dual=seen.has('dual')?!noDual.test(a):!priorNoDual&&(/\bdoble tecnologia\b/.test(prior)||/MOTIONPROTECTPLUS/.test(selected?.ref||''));
  const glass=seen.has('glass')||previous.kind==='combi-alarma';
  if((motionPhoto&&(dual||glass))||(dual&&glass))return {error:'No tengo confirmada esa combinación en un solo detector. ¿Qué función necesitas conservar?'};
  let base;
@@ -229,11 +227,12 @@ function refineDetector(previous,answer,selected){
    const alarmOnly=seen.has('demand')?noDemand.test(a):p.noDemand;
    base=(curtain?'detector de cortina con foto':previous.kind==='movimiento'||/^AJ-MOTIONCAM/i.test(selected?.ref||'')?'motioncam con foto':'detector con foto')+(demand?' bajo demanda':alarmOnly?' sin foto bajo demanda':'');
    if(seen.has('hdr')||/\bhdr\b/.test(prior))base+=' hdr';
-  } else if(curtain)base='detector de cortina sin camara';
+  } else if(curtain)base='detector de cortina sin camara'+(dual?' doble tecnologia':seen.has('dual')||priorNoDual?' sin doble tecnologia':'');
   else if(previous.kind==='apertura'){
-   const vibration=seen.has('vibration')?!noVibration.test(a):/\b(vibracion|golpes?|impactos?|inclinacion)\b/.test(prior)||/DOORPROTECTPLUS/.test(selected?.ref||'');
-   base='detector de '+(/\bventana/.test(prior)?'ventana':'puerta')+(vibration?' con vibracion':'');
-  } else base='detector de movimiento'+(dual?' doble tecnologia':'')+(glass?' con rotura de cristal':'')+(noPhoto.test(a)?' sin camara':'');
+   const priorNoVibration=noVibration.test(prior);
+   const vibration=seen.has('vibration')?!noVibration.test(a):!priorNoVibration&&(/\b(vibracion|golpes?|impactos?|inclinacion)\b/.test(prior)||/DOORPROTECTPLUS/.test(selected?.ref||''));
+   base='detector de '+(/\bventana/.test(prior)?'ventana':'puerta')+(vibration?' con vibracion':seen.has('vibration')||priorNoVibration?' sin vibracion':'');
+  } else base='detector de movimiento'+(dual?' doble tecnologia':seen.has('dual')||priorNoDual?' sin doble tecnologia':'')+(glass?' con rotura de cristal':'')+(noPhoto.test(a)?' sin camara':'');
  } else {
   // Attribute-only correction preserves the original product function and qualifiers.
   base=prior.replace(/\b(?:interior(?:es)?|exterior(?:es)?|dentro|fuera|outdoor|indoor|intemperie|blanc[oa]s?|negr[oa]s?)\b/g,'').replace(/\b(?:color|para|de)\s*$/,'').trim();
@@ -268,7 +267,105 @@ function resolveBasket(parts){
 function keypadConflict(lines){
  return lines.some(originalHub)&&lines.some(newerKeypad)?'El Hub original 2G no admite este teclado con lector. Elige Hub 2 compatible.':'';
 }
-return {normalizeText,annotate,refineDetector,verifyCorrection,resolveBasket,keypadConflict,cat};
+// Canonical requirement vocabulary: the same field has positive, negative and
+// unknown states. Negative words change polarity, not the product family.
+// Extraction and final resolution share this representation; no per-sentence SKU map.
+const negativePrefix=/(?:\bsin|\bexcepto|\bmenos|\bni|\bno(?: quiero| necesito| debe(?:n)? tener)?|\bque no (?:sea|sean|tenga|tengan))\s+(?:(?:sensor(?:es)?|deteccion|tipo|formato|modelo)\s+(?:de\s+)?)?$/;
+const detectorKinds=new Set(['movimiento','foto','apertura','cortina','cristal','combi-alarma','humo','inundacion','detector-ambiguo']);
+function intentFor(part){
+ const t=fold(part.term);const reqs=[],removals=[];let conflict=false;
+ const detector=detectorKinds.has(part.kind)||/^(?:detector(?:es)?|sensor(?:es)?|contacto(?:s)? magnetico(?:s)?|volumetricos?)\b/.test(t);
+ const camera=part.kind==='camara'||/^(?:camaras?|bulletcam|turretcam|domecam|bullets?|domos?|turrets?)\b/.test(t);
+ const add=(field,value,op='eq')=>reqs.push({field,value,op});
+ function tokens(field,rx,value,removeNegative=false){
+  for(const m of t.matchAll(rx)){
+   const prefix=t.slice(0,m.index),negative=negativePrefix.exec(prefix);
+   const v=typeof value==='function'?value(m[0]):value;
+   if(negative){
+    add(field,typeof v==='boolean'?!v:v,typeof v==='boolean'?'eq':'neq');
+    if(removeNegative)removals.push([negative.index,m.index+m[0].length]);
+   }else add(field,v);
+  }
+ }
+ if(detector){
+  // These functions are orthogonal; a combined detector may satisfy both.
+  // Exclude a forbidden function even where a supplier description contains it.
+  for(const [field,rx] of [['movement',/\b(?:movimiento|volumetricos?|pir)\b/g],['glassBreak',/\brotura (?:de )?(?:cristal(?:es)?|vidrio(?:s)?)\b/g]]){
+   for(const m of t.matchAll(rx)){const neg=negativePrefix.exec(t.slice(0,m.index));if(neg){add(field,false);removals.push([neg.index,m.index+m[0].length]);}}
+  }
+  if(['movimiento','cortina','foto','combi-alarma'].includes(part.kind)||/\b(?:movimiento|volumetricos?|cortina)\b/.test(t))
+   tokens('dual',/\bdoble tecnologia\b/g,true,true);
+  if(part.kind==='apertura'||/\b(?:puertas?|ventanas?|apertura|contacto magnetico)\b/.test(t))
+   tokens('vibration',/\b(?:vibracion(?:es)?|golpes?|impactos?|inclinacion)\b/g,true,true);
+  // A negated on-demand mode is not a request for a camera-less detector.
+  const access=/\b(?:phod|(?:fotos?|imagenes?)\s+(?:(?:bajo|a) demanda|a peticion)|a peticion|(?:bajo|a) demanda|cuando (?:yo )?quiera|si (?:se lo|lo) pido)\b/g;
+  for(const m of t.matchAll(access)){
+   const negative=negativePrefix.test(t.slice(0,m.index));
+   add('photoOnDemand',!negative);add('photo',true);
+  }
+  const clean=t.replace(access,' ');
+  for(const m of clean.matchAll(/\b(?:fotos?|imagenes?|camara|fotodetectores?|motioncam|curtaincam)\b/g)){
+   const negative=negativePrefix.test(clean.slice(0,m.index));
+   add('photo',!negative);
+  }
+  if(/\b(?:solo|unicamente)\s+(?:fotos?\s+)?(?:cuando|si)\s+(?:salta|salte|se dispare|se dispara|hay)\s+(?:la )?alarma\b/.test(t)){
+   add('photo',true);add('photoOnDemand',false);
+  }
+  if(/\b(?:foto\w*|imagen(?:es)?)\b/.test(t)){
+   if(/\b(?:al|cuando(?: se)?)\s+desarm(?:ar|a|an|e|en)\b/.test(t)){add('photo',true);add('photoDisarm',true);}
+   if(/\b(?:al|cuando(?: se)?)\s+arm(?:ar|a|an|e|en)\b/.test(t)){add('photo',true);add('photoArm',true);}
+  }
+ }
+ if(camera){
+  // Shape exclusions may broaden discovery, but all positive model, lens,
+  // brand, resolution and colour qualifiers remain in the discovery query.
+  for(const m of t.matchAll(/\b(?:bullet(?:cam)?s?|turret(?:cam)?s?|domos?|dome(?:cam)?s?)\b/g)){
+   const neg=negativePrefix.exec(t.slice(0,m.index));if(!neg)continue;
+   const shape=m[0].startsWith('bullet')?'bullet':m[0].startsWith('turret')?'turret':'dome';
+   add('shape',shape,'neq');removals.push([neg.index,m.index+m[0].length]);
+  }
+ }
+ const unique=[...new Map(reqs.map(r=>[r.field+'|'+r.op+'|'+r.value,r])).values()];
+ for(const x of unique)for(const y of unique)if(x.field===y.field&&((x.op==='eq'&&y.op==='eq'&&x.value!==y.value)||(x.op==='eq'&&y.op==='neq'&&x.value===y.value)))conflict=true;
+ let relaxed=t;for(const [a,b] of removals.sort((x,y)=>y[0]-x[0]))relaxed=relaxed.slice(0,a)+' '+relaxed.slice(b);
+ relaxed=relaxed.replace(/\s+/g,' ').trim();
+ return {requirements:unique,conflict,relaxed:removals.length?relaxed:null};
+}
+function detachedRequirement(previous,fragment){
+ const t=fold(fragment),prior=fold(previous);
+ if(!/\b(?:detector(?:es)?|sensor(?:es)?|contacto(?:s)? magnetico(?:s)?|volumetricos?|motioncam|doorprotect)\b/.test(prior))return false;
+ if(!/^(?:sin|no(?: quiero| necesito)?|ni|excepto|menos)\s+/.test(t))return false;
+ return /^(?:sin|no(?: quiero| necesito)?|ni|excepto|menos)\s+(?:(?:sensor(?:es)?|deteccion) de )?(?:movimiento|volumetricos?|pir|rotura (?:de )?(?:cristal(?:es)?|vidrio(?:s)?)|doble tecnologia|vibracion(?:es)?|golpes?|impactos?|inclinacion|camara|fotos?|foto(?:s)? (?:bajo demanda|a peticion)|a peticion|phod)$/.test(t);
+}
+function resolveIntent(part,interpret,source){
+ const intent=intentFor(part);
+ const hold=(reason)=>({...part,choices:[],recommend:false,pending:reason,intent});
+ if(intent.conflict)return hold('Hay requisitos contradictorios en esta partida. Confirma cuál quieres conservar.');
+ // Exact references and duplicates always go through the catalogue identity.
+ // Legacy discovery cannot bypass this check, even when it finds a literal SKU.
+ const validate=rows=>rows.filter(r=>cat.get(r.ref)&&Number.isFinite(r.pvp)&&r.pvp>0&&r.stock!=='unavailable');
+ if(!intent.requirements.length){
+  const choices=validate(part.choices??[]);
+  return choices.length===(part.choices??[]).length?part:{...part,choices,recommend:false,pending:'Referencia duplicada, no disponible o sin PVP verificado.'};
+ }
+ let candidate=part;
+ if(intent.relaxed&&part.kind!=='referencia'&&!part.approximate){
+  const neutral=interpret(part.qty+' '+intent.relaxed);
+  if(neutral&&(neutral.kind===part.kind||['general','color-pendiente','detector-ambiguo'].includes(part.kind)&&(detectorKinds.has(neutral.kind)||neutral.kind==='camara')))
+   candidate={...part,...neutral,qty:part.qty,scope:part.scope,fragment:part.fragment,term:part.term};
+ }
+ const candidates=validate(candidate.choices??[]);
+ // Canonical requirement evaluation for every candidate. A missing fact is
+ // not a match; a contradictory fact is never allowed through legacy ranking.
+ const scope=K.compile(candidates,'supplier',ajaxFacetas,policy);
+ const outcome=K.solve(scope,{qty:part.qty,constraints:intent.requirements});
+ const accepted=new Set((outcome.accepted??[]).map(x=>x.product.sku));
+ const choices=candidates.filter(r=>accepted.has(r.ref));
+ if(!choices.length)return hold('No hay una referencia con todos los requisitos verificados. Confirma la función o el modelo.');
+ return {...candidate,term:part.term,fragment:part.fragment,choices,recommend:candidate.recommend!==false,pending:'',intent,semanticNote:'Requisitos comprobados en catálogo.'};
+}
+
+return {normalizeText,annotate,refineDetector,verifyCorrection,resolveBasket,keypadConflict,cat,resolveIntent,detachedRequirement};
 }
 const api={createEngine};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.ajaxAssistantEngine=api;

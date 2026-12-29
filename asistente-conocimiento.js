@@ -90,8 +90,34 @@ function normalize(row,scope,facets,readLinks=exactLinks) {
    else f.color=fact(value,'ref',sku.slice(-2));
  }
  if(f.kind?.value==='disk'&&facets){const info=facets.diskItem(row);if(info.capacity)f.capacityGB=fact(info.capacity,'description',String(row.description));if(info.type)f.diskType=fact(info.type,'description',String(row.description));}
- if(f.kind?.value==='photo'&&facets&&facets.item(row).demand)f.photoOnDemand=fact(true,'ref/description','PhOD / foto bajo demanda');
- if(f.kind?.value==='door'&&/\b(?:vibracion|impacto|inclinacion)\b/.test(d))f.vibration=fact(true,'description','vibración/impacto/inclinación');
+ if(facets){
+  const item=facets.item(row);
+  if(item.photo&&!blockedFamily&&!['box','mount','battery','spare','accessory'].includes(f.kind?.value))f.kind=fact('photo','ref/description',sku);
+  if(['movement','photo','curtain','combi','door','glass','fire','water'].includes(f.kind?.value)){
+   if(item.photo)f.photo=fact(true,'ref/description',sku);
+   else if(['movement','combi','door','glass','fire','water'].includes(f.kind?.value)||f.kind?.value==='curtain'&&/^AJ-(?:CURTAINPROTECT|CURTAINOUTDOOR|DUALCURTAINOUTDOOR)-/.test(sku))
+    f.photo=fact(false,'ref/description',sku);
+   if(item.photo&&item.demand)f.photoOnDemand=fact(true,'ref/description','PhOD / foto bajo demanda');
+   else if(item.photo&&/^AJ-MOTIONCAM(?:OUTDOOR)?(?:-HDR)?-[BW]$/.test(sku))
+    f.photoOnDemand=fact(false,'ref',sku);
+   // PhOD by itself is not evidence that a specific arm/disarm scenario works.
+   if(item.photo&&/\b(?:foto\w*|imagen(?:es)?)\b[^.;|]{0,40}\b(?:al |por )(?:desarmar|desarmado)\b/.test(d))
+    f.photoDisarm=fact(true,'description','foto al desarmar');
+   if(item.photo&&/\b(?:foto\w*|imagen(?:es)?)\b[^.;|]{0,40}\b(?:al |por )(?:armar|armado)\b/.test(d))
+    f.photoArm=fact(true,'description','foto al armar');
+  }
+ }
+ if(f.kind?.value==='door'){
+  const observations=[...d.matchAll(/\b(?:vibracion(?:es)?|impactos?|inclinacion|golpes?)\b/g)].map(m=>!/(?:\bsin|\bno (?:detecta|admite|tiene))\s+(?:(?:sensor|deteccion) de )?$/.test(d.slice(0,m.index)));
+  const values=new Set([...(f.vibration?[f.vibration.value]:[]),...observations]);
+  if(values.size>1)delete f.vibration;
+  else if(values.size===1&&!f.vibration)f.vibration=fact([...values][0],'description','vibración/impacto/inclinación');
+ }
+ if(['movement','photo','curtain','combi','door','glass','fire','water'].includes(f.kind?.value)){
+  f.movement=fact(['movement','photo','curtain','combi'].includes(f.kind.value),'ref/description',sku);
+  if(['combi','glass'].includes(f.kind.value))f.glassBreak=fact(true,'ref/description',sku);
+  else if(['movement','photo','door','fire','water','curtain'].includes(f.kind.value)&&!(/\brotura (?:de )?(?:cristal|vidrio)/.test(d)))f.glassBreak=fact(false,'ref/description',sku);
+ }
  if(f.kind?.value==='panel'&&/\b4g\b/.test(d))f.mobile=fact('4g','description','4G');
  else if(f.kind?.value==='panel'&&/\b(?:2g|gprs)\b/.test(d))f.mobile=fact('2g','description','2G/GPRS');
  return Object.freeze({sku,scope,brand:row.brand,pvp:Number(row.pvp),stock:row.stock??'unknown',variant:/^AJ-.*-[BW]$/.test(sku)?sku.slice(0,-2):sku,facts:Object.freeze(f),links:Object.freeze([...new Set(readLinks(row).map(ref).filter(Boolean))])});
@@ -105,7 +131,7 @@ function compile(rows,scope,facets,policy={}){
 const read=(p,key)=>key==='sku'?fact(p.sku,'ref',p.sku):p.facts[key];
 function meets(p,c){
  const f=read(p,c.field);if(!f)return {state:'unknown',...c};
- const ok=c.op==='eq'?f.value===c.value:c.op==='gte'?typeof f.value==='number'&&f.value>=c.value:c.op==='oneOf'?c.value.includes(f.value):false;
+ const ok=c.op==='eq'?f.value===c.value:c.op==='neq'?f.value!==c.value:c.op==='gte'?typeof f.value==='number'&&f.value>=c.value:c.op==='oneOf'?c.value.includes(f.value):false;
  return {state:ok?'pass':'reject',...c,proof:f};
 }
 function solve(cat,request){

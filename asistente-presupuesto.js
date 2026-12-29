@@ -269,11 +269,6 @@ const combiConflict=t=>/\b(?:exterior(?:es)?|outdoor|cablead\w*|fibra)\b/.test(t
  || explicitCombi.test(t)&&(noMovement.test(t)||noGlass.test(t))
  || /\b(?:o|u)\b/.test(t)&&combiFeatures(t);
 const vibrationWord=/\b(?:vibracion(?:es)?|impacto(?:s)?|golpes?)\b/;
-const supportsVibration=p=>{
- const d=normalize(p.description);
- return !/\b(?:sin|no (?:detecta|admite|tiene))\s+(?:(?:sensor|deteccion) de )?(?:vibracion(?:es)?|impacto(?:s)?|golpes?)\b/.test(d)
-  &&(vibrationWord.test(d)||/^AJ-DOORPROTECTPLUS-[BW]$/i.test(p.ref)&&normalize(p.brand)==='ajax');
-};
 const photoRefusal=()=>/\b(?:(?:pero )?(?:sin|no quiero|no necesito)\s+(?:phod|(?:fotos?|imagenes?)\s+(?:(?:bajo|a) demanda|a peticion))|(?:solo|unicamente)\s+(?:fotos?\s+)?(?:cuando|si)\s+(?:salta|salte|se dispare|se dispara)\s+la alarma)\b/g;
 const photoMarked=term=>Boolean(facetas?.request(term)?.photo||/\b(?:detectores?|sensores?)\s+(?:de\s+)?(?:interior(?:es)?|exterior(?:es)?|fuera|dentro)\s+(?:con|de)\s+(?:fotos?|imagenes?|camara)\b/.test(term));
 const photoAccess=term=>photoRefusal().test(term);
@@ -447,7 +442,7 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
    else if(/\bpuertas?\b/.test(term))title='Detector de puerta'+(vibration?' con vibración':'');
    if(vibration)pending='No encontré un detector de apertura con vibración verificada en el catálogo filtrado.';
   }
-  const plus=/\bplus\b|\bdoorprotectplus\b|\binclinacion\b/.test(term);
+  const plus=/\bplus\b|\bdoorprotectplus\b/.test(term);
   const external=/\b(?:exterior|outdoor)\b/.test(term),inside=/\binterior\b/.test(term);
   const wireless=/\b(?:inalambric\w*|jeweller)\b/.test(term),wired=!wireless&&/\b(?:cablead\w*|fibra)\b/.test(term);
   candidates=source.filter(p=>{
@@ -455,7 +450,6 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
    const d=normalize(p.description),body=normalize(d+' '+p.ref+' '+p.family);
    if(!profile.actual.test(d)||(profile.proof&&!profile.proof.test(body)))return false;
    if(profile.id==='cristal'&&(/\bglass\s*protect\b/.test(term)? !/GLASSPROTECT/i.test(p.ref):/\bcombi\s*protect\b|combiprotect|\b(?:movimiento|pir)\b/.test(body)))return false;
-   if(vibration&&!supportsVibration(p))return false;
    if(plus&&profile.id==='apertura'&&!/\b(?:impacto|inclinacion)\b|doorprotectplus/.test(body))return false;
    if(external&&!/\b(?:exterior|outdoor)\b/.test(body)||inside&&/\b(?:exterior|outdoor)\b/.test(body)&&!/\binterior\b/.test(d))return false;
    if(wireless&&!/\b(?:inalambric\w*|jeweller)\b/.test(body)||wired&&!/\b(?:fibra|cableado)\b/.test(d.split(/\s+-\s+/).slice(0,3).join(' ')))return false;
@@ -632,6 +626,15 @@ const detachedRate=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*(?:(?:al menos|m
 const detachedResolution=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*`+rateNumber+String.raw`\s*(?:mpx?|megapixels?|k)(?:\s+de\s+resolucion)?$`);
 const inboundRequest=()=>new RegExp(String.raw`(?:(al menos|minimo(?: de)?|mas de|hasta)\s+)?(`+rateNumber+String.raw`)\s*(?:mbps|mbit\s*\/\s*s)\s+(?:de\s+)?(?:entrada|entrantes?|de ancho de banda entrante)\b`,'g');
 const retentionPattern=()=>/\b(?:(?:(?:para\s+)?grabar\s+(?:durante\s+)?|(?:guardar|conservar)\s+)(\d{1,3})\s+dias?(?:\s+(?:seguidos|continuos|ininterrumpidos))?|(\d{1,3})\s+dias?\s+de\s+(?:grabacion|retencion|archivo)(?:\s+(?:continua|continuo|por eventos?))?)\b/g;
+function resolvePart(part,source,basicNeedsPhoto=false){
+ if(!part)return part;
+ const engine=engineFor(source);
+ const candidate=engine.annotate(part,source);
+ return engine.resolveIntent(candidate,q=>{
+  const neutral=pick(q,source,false,basicNeedsPhoto);
+  return neutral?engine.annotate(neutral,source):null;
+ },source);
+}
 function parse(text,source=data,correct=true){
  const cleaned=pastedRequest(engineFor(source).normalizeText(chemicalNotation(text)));
  let corrected=normalize(String(correct?interpret(cleaned,source).text:cleaned).replace(/\n/g,' ; '));
@@ -699,6 +702,9 @@ function parse(text,source=data,correct=true){
   } else if(previous&&fireIntent(previous.text)&&/^(?:(?:sin|ni|no|excepto)\s+(?:humo|calor|temperatura|co\b|monoxido)|(?:(?:con|de)\s+)?(?:pilas?|baterias?)\s+(?:reemplazables?|intercambiables?|cambiables?|recambiables?|sustituibles?|selladas?|integradas?|no (?:cambiables?|reemplazables?))\b|(?:calor|co\b|monoxido)(?:\s+y\s+(?:humo|calor|co\b|monoxido)|$))/.test(text)){
    previous.text+=' '+text;
    previous.fragment+=', '+text;
+  } else if(previous&&engineFor(source).detachedRequirement(previous.text,text)){
+   previous.text+=' '+text;
+   previous.fragment+=', '+text;
   } else parts.push({text,fragment:text});
  }
  const prepared=parts.map(({text,fragment})=>({...readClauseQuantity(text),fragment}));
@@ -741,7 +747,7 @@ function parse(text,source=data,correct=true){
    const q=qtyRx.exec(clause),prefix=q?q[0]:'',term=clause.slice(prefix.length);
    const volume=/^volumetricos?(?: (?:para |de )?(dentro|fuera|interior(?:es)?|exterior(?:es)?))?$/.exec(term);
    if(volume)clause=prefix+'detectores de movimiento'+(volume[1]?(/^(?:fuera|exterior)/.test(volume[1])?' exterior':' interior'):'');
-   else if(/^(?:de )?(?:puertas?|ventanas?)(?:\s+con\s+(?:vibracion(?:es)?|impacto(?:s)?|golpes?))?$/.test(term))
+   else if(/^(?:de )?(?:apertura|puertas?|ventanas?)(?:\s+(?:con|sin)\s+(?:vibracion(?:es)?|impacto(?:s)?|golpes?))?$/.test(term))
     clause=prefix+'detector '+(term.startsWith('de ')?term:'de '+term);
   }
   const part=pick(clause,source,false,basicNeedsPhoto);
@@ -774,7 +780,7 @@ function parse(text,source=data,correct=true){
  const cameras=cameraParts.reduce((a,x)=>a+x.qty,0);
  const rec=result.find(x=>x.kind==='grabador');
  if(rec&&recParts.length===1&&rec.channels&&cameras>rec.qty*rec.channels){rec.choices=[];rec.pending='La cantidad de cámaras supera los canales del grabador.';}
- return engineFor(source).resolveBasket(result.map(p=>engineFor(source).annotate(p,source)));
+ return engineFor(source).resolveBasket(result.map(p=>resolvePart(p,source,basicNeedsPhoto)));
 }
 
 // A clarification is a single alarm-detector line, not a second order.
@@ -859,15 +865,13 @@ const documentedKit='AJ-HUB2KIT4G-DP-PHOD-W', documentedKitDetector='AJ-MOTIONCA
 const documentedPanels=new Set(['AJ-HUB-W','AJ-HUB2-4G-W',documentedKit]);
 function checkBundle(lines){
  if(lines.some(x=>/^AJ-HUB-[BW]$/.test(x.ref))&&lines.some(x=>/^AJ-KEYPAD(?:PLUS|COMBI|TOUCHSCREEN|OUTDOOR)-(?:B|W|GRA)$/.test(x.ref)))return {error:'El Hub original 2G no admite este teclado con lector. Elige Hub 2 compatible.'};
+ if(lines.some(x=>hubBasicRef.test(x.ref))&&lines.some(x=>/^AJ-MOTIONCAM/i.test(x.ref)))
+  return {error:'El Hub original no admite MotionCam. Revisa la central o el detector.'};
+ if(lines.some(x=>/^AJ-HUB2(?:-2G|-4G)?-[BW]$/i.test(x.ref)||x.ref===documentedKit)&&lines.some(x=>/^FIBRA-DOORPROTECT(?:PLUS)?-/i.test(x.ref)))
+  return {error:'La central Hub 2 no admite el DoorProtect Fibra cableado. Revisa la central o el detector.'};
  const panels=lines.filter(x=>documentedPanels.has(x.ref));
  if(panels.length!==1||panels[0].qty!==1)return {lines};
  const panel=panels[0];
- for(const item of lines){
-  if(panel.ref==='AJ-HUB-W'&&item.ref===documentedKitDetector)
-   return {error:'El Hub original no admite el MotionCam HDR PhOD. Revisa la central o el detector.'};
-  if((panel.ref==='AJ-HUB2-4G-W'||panel.ref===documentedKit)&&item.ref==='FIBRA-DOORPROTECT-W')
-   return {error:'El Hub 2 4G no admite el DoorProtect Fibra cableado. Revisa la central o el detector.'};
- }
  if(panel.ref!==documentedKit)return {lines};
  const cameras=lines.filter(x=>x.ref===documentedKitDetector);
  const totalLines=lines.filter(x=>x.scope==='total');
@@ -914,7 +918,46 @@ function boxes(camera,source,request='caja'){
   return [{...b,exactRelation:true,match:(mount?'Soporte de montaje':'Caja de conexiones')+' · relacionado con '+camera.ref+' en el CSV'}];
  }).sort((a,b)=>(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||a.pvp-b.pvp);
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector,clarifyCentral,readInstalled,installedConstraint};
+// The atomic Add uses the same requirements and directional CSV lookups as
+// discovery. A draft belongs to its selected evidence, not a stale snapshot.
+function validateDraftPlan(plan,current){
+ const fail=reason=>({ok:false,reason});
+ if(!Array.isArray(plan)||!plan.length||plan.length>20||!Array.isArray(current))return fail('No se pudo verificar el borrador.');
+ const catalog=engineFor(current);
+ const index=new Map(),groups=new Map();
+ for(const r of current){const key=String(r.ref).trim().toUpperCase();if(index.has(key))index.set(key,null);else index.set(key,r);}
+ const get=ref=>index.get(String(ref).trim().toUpperCase());
+ for(const line of plan){
+  if(!line?.key||groups.has(line.key)||!line.part||!line.selected||!Number.isInteger(line.qty)||line.qty<1||line.qty>99)return fail('Revisa las partidas y sus unidades.');
+  groups.set(line.key,line);
+ }
+ const verified=[];
+ for(const line of plan){
+  const before=line.selected,now=get(before.ref),part=line.part;
+  const no=reason=>fail(before.ref+': '+reason+' Conserva el borrador y vuelve a comprobar la partida.');
+  if(!now||!available(now)||Math.round(now.pvp*100)!==Math.round(before.pvp*100))return no('El PVP, stock o referencia ha cambiado.');
+  if(line.parent){
+   const parent=groups.get(line.parent),camera=parent&&get(parent.selected.ref);
+   if(!camera||parent.qty!==line.qty||!boxes(camera,current,part.term).some(x=>x.ref===now.ref&&x.stock!=='unavailable'))return no('La relación de compatibilidad del CSV ha cambiado o no está verificada.');
+  }else if(part.kind==='caja-asociada')return no('No hay una cámara asignada.');
+  else{
+   // Recheck the explicit typed requirements, even when the description is unchanged.
+   const typed=catalog.resolveIntent({...part,qty:line.qty,choices:[now]},()=>null,current);
+   if(!typed.choices.some(x=>x.ref===now.ref))return no('La referencia no cumple los requisitos actuales.');
+   // All pre-existing model/technology/brand constraints remain binding.
+   const evidenceChanged=['description','brand','family'].some(k=>String(before[k]??'')!==String(now[k]??''));
+   if(evidenceChanged){
+    const checked=resolvePart(pick(line.qty+' '+part.term,current),current);
+    if(!checked?.choices?.some(x=>x.ref===now.ref))return no('Han cambiado las prestaciones del catálogo.');
+   }
+  }
+  verified.push({...now,qty:line.qty,scope:part.scope||''});
+ }
+ const bundle=checkBundle(verified);
+ return bundle.error?fail(bundle.error):{ok:true,lines:bundle.lines};
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector,clarifyCentral,readInstalled,installedConstraint,validateDraftPlan};
+if(typeof window!=='undefined')window.HXA_VALIDATE_PLAN=validateDraftPlan;
 
 if(typeof document==='undefined')return;
 const $=id=>document.getElementById('hxaDraft'+id);
@@ -1213,8 +1256,7 @@ function refresh(){
  const capacity=nvrs.reduce((n,rec)=>n+rec.capacity*rec.qty,0);
  const recordings=recordingReview(cameraRows,quoteText,capacity,nvrs.reduce((n,r)=>n+r.qty,0));
  const conflict=Boolean(cameras&&nvrs.length&&nvrs.every(x=>x.capacity)&&capacity&&cameras>capacity);
- const hubConflict=ready&&all.some(p=>hubBasicRef.test(p.ref))&&all.some(p=>/^AJ-MOTIONCAM/i.test(p.ref)&&facetas?.item(p).photo);
- const bundle=hubConflict?{error:'El Hub original no admite MotionCam. Revisa la central o el detector.'}:ready?checkBundle(all):{};
+ const bundle=ready?checkBundle(all):{};
  installedError=installedConstraint(installed,quoteText,all.filter(Boolean),cameras,nvrs.length);
  const switches=state.filter(s=>s.part.kind==='switch-poe'||isPoeSwitch(chosen(s)));
  let poeNotice='';
@@ -1301,7 +1343,7 @@ function centralClarifier(s){
 function contextNewRecorderPart(s){
  const ctx=s.part.recorderContext;
  if(!ctx||ctx.owned||s.part.scope||! /^(?:grabador(?: nvr)?|nvr)(?: de)? (?:4|8|16|32) canales?$/.test(ctx.target))return null;
- const part=pick('1 '+ctx.target,source);
+ const part=resolvePart(pick('1 '+ctx.target,source),source);
  return part?.kind==='grabador'&&part.choices.length?part:null;
 }
 function canConfirmNewRecorder(s){
@@ -1356,14 +1398,14 @@ function draw(s){
    const filters=el('div',undefined,'hxad-facets');
    for(const option of p.options){
     const button=el('button',option.short);button.type='button';
-    button.onclick=()=>{const v=pick(option.query+' '+p.term.replace(/^(?:detectores?|sensores?)\b/,''),source);s.part=engineFor(source).annotate({...v,qty:p.qty},source);s.correctionPending=false;draw(s);refresh();};filters.append(button);
+    button.onclick=()=>{const v=pick(option.query+' '+p.term.replace(/^(?:detectores?|sensores?)\b/,''),source);s.part=resolvePart({...v,qty:p.qty},source);s.correctionPending=false;draw(s);refresh();};filters.append(button);
    }
    card.append(filters);
   }
   detectorClarifier(s);centralClarifier(s);
   if(p.kind==='grabador'&&p.channels===4){
    const b=el('button','Ver opciones de 8 canales');b.type='button';
-   b.onclick=()=>{const v=pick(p.term.replace(/\b(?:4|cuatro)\s+canales?\b/,'8 canales'),source);s.part={...v,qty:p.qty};draw(s);refresh();};card.append(b);
+   b.onclick=()=>{const v=pick(p.term.replace(/\b(?:4|cuatro)\s+canales?\b/,'8 canales'),source);s.part=resolvePart({...v,qty:p.qty},source);draw(s);refresh();};card.append(b);
   }
   return;
  }
@@ -1552,7 +1594,9 @@ add.onclick=()=>{
  add.disabled=true;
  const bundle=checkBundle(items);
  if(bundle.error)return refresh();
- if(window.HX_CATALOGO_ASISTENTE?.append(bundle.lines.map(({scope,...item})=>item)))dialog.close();
- else notice.textContent='No se añadieron las partidas. Revisa las referencias o vuelve a buscar.';
+ const selectedRows=state.flatMap(s=>s.alternativeRows?s.alternativeRows.filter(r=>r.checkbox.checked):[s]);
+ const plan=selectedRows.map(s=>({key:s.key,parent:s.parent?.key??null,part:{kind:s.part.kind,term:s.part.term,scope:s.part.scope,intent:s.part.intent},selected:chosen(s),qty:units(s)}));
+ if(window.HX_CATALOGO_ASISTENTE?.append(bundle.lines.map(({scope,...item})=>item),plan))dialog.close();
+ else notice.textContent=window.HX_CATALOGO_ASISTENTE?.lastError||'No se añadieron las partidas. Revisa las referencias o vuelve a buscar.';
 };
 })();
