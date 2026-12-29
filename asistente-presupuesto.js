@@ -16,6 +16,26 @@ const number='(?:\\d{1,3}|'+Object.keys(words).join('|')+')';
 const start='alarmas?\\b|(?:sistemas?|equipos?)\\s+de\\s+alarma\\b|central|grabador|nvr\\b|camara|detector|sensor|foto\\s*detector|hub|domo|turret|bullet|motion|door|contacto|sirena|teclado|keypad|home\\s*siren|fire\\s*protect|disco|bateria|pila|switch|fuente|inyector|router|sai\\b|tarjeta|soporte|extensor|referencia';
 const boundary=new RegExp('\\s*(?:(?<!\\bpoe)(?<!\\bpoe\\+)\\+|[;,\\n])\\s*|\\s+(?:y\\s+|con\\s+(?!tarjetas?\\s+(?:micro\\s*)?sd\\b))(?=(?:(?:'+number+')\\s+(?:(?:uds?\\.?|unidades?)\\s+(?:de\\s+)?)?|\\d+\\s*[x×]\\s*)?(?:'+start+')|'+number+'\\s+(?!(?:canales?|mpx?|megapixels?|puertos?|vatios?|mm|dias?|v|w|tb|gb|teras?|terabytes?|gigas?|gigabytes?|mbps|mbit/s|fps|fotogramas?)\\b)[a-z])');
 const qtyRx=new RegExp('^('+number+')\\s+');
+// Product-list grammar: explicit units followed by a product head are
+// independent items even when the writer omits punctuation and conjunctions.
+// A numeral followed by a specification (MP, channels, TB, mm ...) is not a
+// new item. Alternatives, exclusions and relations retain their own scope.
+const implicitRole=String.raw`(?:`+start+String.raw`|volumetricos?\b|(?:de |para )?(?:apertura|puertas?|ventanas?|cortinas?|rotura de cristal)\b)`;
+const implicitAmount=String.raw`(?:`+number+String.raw`\s+(?:(?:uds?\.?|unidades?)\s+(?:de\s+)?)?|\d+\s*[x×]\s*)`;
+const implicitHead=new RegExp('^(?:'+implicitAmount+')?'+implicitRole);
+const implicitBoundary=new RegExp(String.raw`\s+(?=`+implicitAmount+implicitRole+')','g');
+function splitAdjacentItems(chunk){
+ const cuts=[0];let begin=0;
+ for(const m of chunk.matchAll(implicitBoundary)){
+  const left=chunk.slice(begin,m.index).trim(),right=chunk.slice(m.index+m[0].length);
+  // A lead or a model name alone is not a completed product clause.
+  const head=left.replace(requestLead,'').trim();
+  if(!implicitHead.test(head)||/^hub$/.test(head.replace(qtyRx,''))&&/^2\s+(?:central|hub)\b/.test(right))continue;
+  if(/\b(?:de|para|por|a|en|hasta|entre|o|u|sin|ni|menos|excepto|no(?: quiero| necesito)?|solo|con|compatible con|admite[n]?|soporta[n]?|permite[n]?|incluye[n]?)\s*$/.test(left))continue;
+  cuts.push(m.index+m[0].length);begin=cuts.at(-1);
+ }
+ return cuts.map((start,i)=>chunk.slice(start,cuts[i+1]??chunk.length).trim());
+}
 const data=[];
 const rankStock={available:0,low:1,unknown:2,unavailable:3};
 // Ajax colour suffixes identify the actual variant, not another colour mentioned in the description.
@@ -652,12 +672,13 @@ function parse(text,source=data,correct=true){
   corrections.push({zone,amount:words[amount]??Number(amount),box:/\bcaj(?:a|ita)s?\b/.test(whole)});
   return '; ';
  });
- const accessory=/(?:^|\b(?:y|con)\s+|[;+,]\s*)(?:(sus?|las?|los?)\s+)?(cajas?|cajitas?|soportes?)(?:\s+de\s+(conexion(?:es)?|pared|poste|techo))?(?:\s+(compatibles?))?(?:\s+(?:(?:de|para|con)\s+(?:las?\s+)?(camaras?|ellas?)))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$))/g;
- corrected=corrected.replace(accessory,(whole,article,name,mount,compatible,camera)=>{
+ const accessory=new RegExp(String.raw`(?:^|\b(?:y|con)\s+|[;+,]\s*|(?<=\S)\s+(?=sus?\s+(?:cajas?|cajitas?|soportes?)\b))(?:(sus?|las?|los?)\s+)?(cajas?|cajitas?|soportes?)(?:\s+de\s+(conexion(?:es)?|pared|poste|techo))?(?:\s+(compatibles?))?(?:\s+(?:(?:de|para|con)\s+(?:las?\s+)?(camaras?|ellas?)))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$)|\s+`+implicitAmount+implicitRole+')','g');
+ corrected=corrected.replace(accessory,(whole,article,name,mount,compatible,camera,offset,all)=>{
   if(!camera&&!article&&!mount&&!compatible)return whole;
-  const inline=/^con\s/.test(whole)&&Boolean(article&&/^sus?$/.test(article));
+  const inline=/^(?:con\s|\s+sus?\s)/.test(whole)&&Boolean(article&&/^sus?$/.test(article));
   const type=name.startsWith('caj')||mount?.startsWith('conexion')?'caja asociada':'soporte'+(mount?' de '+mount:'')+' asociado';
-  return '; '+type+(inline?' para la partida anterior':'');
+  const adjacent=new RegExp(String.raw`^\s+`+implicitAmount+implicitRole).test(all.slice(offset+whole.length));
+  return '; '+type+(inline?' para la partida anterior':'')+(adjacent?'; ':'');
  });
  // A pasted invoice calculation is not a trusted quantity or price. Hold it before splitting on commas or plus signs.
  if(/(?:^|[^\p{L}\d])\d+(?:[.,]\d+)?\s*(?:€|eur(?:os?)?)?\s*[x×]\s*\d+\s*(?:=|€|eur(?:os?)?\b)|(?:^|\s)\d+[.,]\d+\s*[x×]/u.test(corrected))
@@ -678,7 +699,7 @@ function parse(text,source=data,correct=true){
  corrected=corrected.split(/([.;!?])/).map(x=>poeSplitSentence().test(x.trim())?'':x).join('');
  const chunks=corrected.replace(/(?<=\d),(?=\d+\s*(?:mbps|mbit\s*\/\s*s|fps|fotogramas?)\b)/g,'.').replace(/(?<=\d),(?=\d+\s*(?:mm|cm|m|tb|gb|teras?|terabytes?|gigas?|gigabytes?|mpx?|megapixels?|v|w|a)\b)/g,'.')
   .replace(/(?<!\bref)[.!?]+(?=\s+|$)/g,' ; ')
-  .replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary)
+  .replace(/\s+(?:etc\.?|y demas)\s*$/,'').split(boundary).flatMap(splitAdjacentItems)
   .map(s=>s.trim()).filter(s=>s&&!detachedRate.test(s)&&!detachedResolution.test(s)&&!/^(?:gracias|muchas gracias|por favor|un saludo|saludos)[.!]*$/.test(s));
  // First recognize roles, then resolve only context that has one clear source.
  const photoShorthand=/\b(?:foto\s*sensor(?:es)?|sensor(?:es)?\s+foto)\b/i;
@@ -743,7 +764,7 @@ function parse(text,source=data,correct=true){
   }
   const scope=/\s+en total$/.test(clause)?'total':/\s+(?:extras?|adicionales?|m[aá]s)$/.test(clause)?'extra':'';
   if(scope)clause=clause.replace(/\s+(?:en total|extras?|adicionales?|m[aá]s)$/,'');
-  if(alarmContext){
+  if(alarmContext||prepared.some(p=>/^(?:detectores?|sensores?|volumetricos?)\b/.test(p.text.replace(qtyRx,'')))){
    const q=qtyRx.exec(clause),prefix=q?q[0]:'',term=clause.slice(prefix.length);
    const volume=/^volumetricos?(?: (?:para |de )?(dentro|fuera|interior(?:es)?|exterior(?:es)?))?$/.exec(term);
    if(volume)clause=prefix+'detectores de movimiento'+(volume[1]?(/^(?:fuera|exterior)/.test(volume[1])?' exterior':' interior'):'');
