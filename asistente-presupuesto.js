@@ -1239,7 +1239,7 @@ function refresh(){
   if(!row.centralQuestion)continue;
   const q=centralQuestionState(row);
   row.centralQuestion.summary.textContent=q||'Corregir central';
-  row.centralQuestion.question.textContent=q||'Describe cómo debe quedar esta central.';
+  row.centralQuestion.question.textContent=q||'¿Qué quieres cambiar de esta central?';
  }
  for(const s of state){if(s.caption){const n=units(s);s.caption.textContent='Referencia · '+(n>0?n+' uds., una por cámara':'una por cámara');}}
  const all=quantities(),ready=all.length>0&&all.every(Boolean);
@@ -1291,16 +1291,28 @@ function refresh(){
   conflict?cameras+' cámaras · '+capacity+' canales':ready?[bundle.note,power.note,fmt(unitTotal(bundle.lines))+' PVP'].filter(Boolean).join(' · '):'');
 
 }
+const correctionExamples={
+ 'detector-ambiguo':'Ej.: apertura de puerta con vibración',
+ apertura:'Ej.: sin vibración, negro, puerta o ventana',
+ movimiento:'Ej.: exterior, doble tecnología, negro',
+ foto:'Ej.: bajo demanda, solo con alarma, exterior',
+ 'combi-alarma':'Ej.: solo movimiento, rotura de cristal',
+ humo:'Ej.: humo y calor, batería sellada',
+ cortina:'Ej.: exterior, interior, sin cámara',
+ cristal:'Ej.: detector de rotura de cristal',
+ inundacion:'Ej.: detector de inundación'
+};
 function detectorClarifier(s){
  if(!state.includes(s)||!detectorEditKinds.has(s.part.kind)||s.part.scope)return;
  const unknown=s.part.kind==='detector-ambiguo';
  const box=el('details',undefined,'hxad-clarification'),summary=el('summary',unknown?'Responder a la pregunta':'Corregir partida');
- const field=el('input');field.type='text';field.placeholder=unknown?'Ej. de puerta con vibración':'Ej. bajo demanda, negro, exterior';field.setAttribute('aria-label',unknown?'Qué quieres detectar':'Nueva descripción del detector');
- const label=el('label');label.append(el('span',unknown?'¿Qué quieres detectar?':'Describe cómo debe quedar esta partida.'),field);
+ const field=el('input');field.type='text';field.placeholder=correctionExamples[s.part.kind]||'Ej.: negro, exterior';field.setAttribute('aria-label',unknown?'Qué quieres detectar':'Nueva descripción del detector');
+ const label=el('label');label.append(el('span',unknown?'¿Qué quieres detectar?':'¿Qué quieres cambiar de «'+s.part.title+'»?'),field);
+ const help=el('p',unknown?'Especifica el tipo de detector y, si lo sabes, sus características.':'Escribe solo el cambio que necesitas o un modelo distinto. Se conservan las unidades y las demás partidas salvo que indiques otras unidades.','hxad-correction-help');
  const btn=el('button','Aplicar');btn.type='button';btn.className='hxad-primary';
  const cancel=el('button','Cancelar');cancel.type='button';
  const msg=el('p',undefined,'hxad-note');msg.setAttribute('role','status');
- box.append(summary,label,btn,cancel,msg);s.card.append(box);
+ box.append(summary,label,help,btn,cancel,msg);s.card.append(box);
  field.addEventListener('input',()=>{s.correctionPending=Boolean(field.value.trim());msg.textContent='';refresh();});
  cancel.onclick=()=>{field.value='';s.correctionPending=false;box.open=false;msg.textContent='';refresh();summary.focus();};
  function apply(){
@@ -1322,11 +1334,12 @@ function centralQuestionState(s){
 function centralClarifier(s){
  if(!state.includes(s)||!centralEditPart(s.part))return;
  const box=el('details',undefined,'hxad-clarification'),summary=el('summary','Corregir central');
- const field=el('input');field.type='text';field.placeholder='Ej. Hub 2 4G blanca';field.setAttribute('aria-label','Nueva descripción de la central');
- const question=el('span','Describe cómo debe quedar esta central.'),label=el('label');label.append(question,field);
+ const field=el('input');field.type='text';field.placeholder='Ej.: Hub 2 4G blanca, o 2G negra';field.setAttribute('aria-label','Nueva descripción de la central');
+ const question=el('span','¿Qué quieres cambiar de esta central?'),label=el('label');label.append(question,field);
+ const help=el('p','Indica el modelo, la conexión (2G o 4G) o el color. Las otras partidas no cambian.','hxad-correction-help');
  const btn=el('button','Aplicar');btn.type='button';btn.className='hxad-primary';const cancel=el('button','Cancelar');cancel.type='button';
  const msg=el('p',undefined,'hxad-note');msg.setAttribute('role','status');
- box.append(summary,label,btn,cancel,msg);s.card.append(box);
+ box.append(summary,label,help,btn,cancel,msg);s.card.append(box);
  s.centralQuestion={summary,question,field};
  field.addEventListener('input',()=>{s.correctionPending=Boolean(field.value.trim());msg.textContent='';refresh();});
  cancel.onclick=()=>{field.value='';s.correctionPending=false;box.open=false;msg.textContent='';refresh();summary.focus();};

@@ -1,6 +1,6 @@
 #hxaDraftOpen{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(18px,calc(env(safe-area-inset-bottom) + 10px));z-index:31;display:grid;place-items:center;width:53px;height:53px;border-radius:50%;border:1px solid #447565;background:#20594b;color:#fff;padding:0;box-shadow:0 6px 20px #163a3440}
 #hxaDraftOpen:hover{background:#16483d}
-#hxaDraftDialog{--ad-bg:#fff;--ad-fg:#152820;--ad-soft:#f5f9f7;--ad-line:#c5d6ce;--ad-ref:#000;--ad-button:#20594b;--ad-button-fg:#fff;box-sizing:border-box;overflow:auto;width:min(610px,calc(100% - 24px));max-width:none;max-height:calc(100dvh - 24px);margin:auto;padding:16px;border:1px solid var(--ad-line);border-radius:16px;background:var(--ad-bg);color:var(--ad-fg);color-scheme:light}
+#hxaDraftDialog{--ad-bg:#fff;--ad-fg:#152820;--ad-soft:#f5f9f7;--ad-line:#c5d6ce;--ad-ref:#000;--ad-button:#20594b;--ad-button-fg:#fff;box-sizing:border-box;overflow:hidden;width:min(1160px,calc(100% - 32px));max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);margin:auto;padding:16px;border:1px solid var(--ad-line);border-radius:16px;background:var(--ad-bg);color:var(--ad-fg);color-scheme:light}
 body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:#243932;--ad-line:#527365;--ad-ref:#fff;--ad-button:#a9dcc6;--ad-button-fg:#102a1e;color-scheme:dark}
 #hxaDraftDialog::backdrop{background:#0d231d80}
 #hxaDraftDialog :focus-visible,#hxaDraftOpen:focus-visible{outline:2px solid #41a5c7;outline-offset:2px}
@@ -16,7 +16,9 @@ body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:
 #hxaDraftForm{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;margin:12px 0 0}
 #hxaDraftDialog textarea{width:100%;font-size:16px;box-sizing:border-box;resize:none}
 #hxaDraftNotice:not(:empty){font-size:13px;margin:9px 0}
-#hxaDraftResults{max-height:min(45dvh,370px);overflow:auto;overscroll-behavior:contain}
+#hxaDraftDialog[open]{display:flex;flex-direction:column}
+#hxaDraftDialog .hxad-head,#hxaDraftForm,#hxaDraftNotice,#hxaDraftFooter{flex:0 0 auto;min-width:0}
+#hxaDraftResults{flex:0 1 auto;min-height:0;max-height:none;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 #hxaDraftResults:empty{display:none}
 #hxaDraftDialog .hxad-card{background:var(--ad-soft);border:1px solid var(--ad-line);border-radius:10px;padding:10px;margin-top:8px}
 #hxaDraftDialog .hxad-fields{display:flex;gap:9px;margin:5px 0}
@@ -33,20 +35,20 @@ body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:
 #hxaDraftDialog .hxad-detail p{margin-top:5px;line-height:1.45}
 
 /* Keep the global app's white input colour out of this dialog. */
-#hxaDraftDialog{width:min(900px,calc(100% - 32px));padding:20px;box-shadow:0 20px 70px #162c263a}
+#hxaDraftDialog{padding:20px;box-shadow:0 20px 70px #162c263a}
 #hxaDraftDialog :is(input,textarea,select,option){color:var(--ad-ref)!important;-webkit-text-fill-color:var(--ad-ref)!important}
 #hxaDraftDialog select{appearance:auto;-webkit-appearance:menulist;padding-inline:10px;font-weight:700}
 #hxaDraftDialog option:disabled{opacity:.65}
 #hxaDraftDialog .hxad-fields input{width:64px;text-align:center}
 #hxaDraftClose{background:var(--ad-soft)!important;color:var(--ad-fg)!important;box-shadow:none!important;font-size:20px!important}
 #hxaDraftForm button{min-width:92px}
-#hxaDraftResults{max-height:min(56dvh,460px);overflow-anchor:none;scrollbar-gutter:stable;padding-right:3px}
+#hxaDraftResults{overflow-anchor:none;scrollbar-gutter:stable;padding-right:3px}
 #hxaDraftDialog .hxad-card{padding:9px 12px}
 #hxaDraftDialog .hxad-card-pending h3{margin-bottom:4px}
 #hxaDraftDialog .hxad-card-pending button{margin-top:7px;min-height:36px;padding:4px 10px}
 #hxaDraftDialog .hxad-detail:not([open]) p{display:none!important}
 #hxaDraftDialog .hxad-detail[hidden]{display:none!important}
-#hxaDraftDialog .hxad-detail[open] p{max-height:8em;overflow:auto;overscroll-behavior:contain}
+#hxaDraftDialog .hxad-detail[open] p{overflow-wrap:anywhere}
 #hxaDraftDialog .hxad-product-note:empty{display:none}
 #hxaDraftFooter{border-top:1px solid var(--ad-line);padding-top:10px}
 @media(min-width:700px){
@@ -57,7 +59,6 @@ body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:
 @media(max-width:699px){
  #hxaDraftDialog{width:calc(100% - 20px);padding:12px}
  #hxaDraftForm button{min-width:64px}
- #hxaDraftResults{max-height:48dvh}
 }
 @media(forced-colors:active){
  #hxaDraftDialog :is(input,textarea,select,option){color:FieldText!important;-webkit-text-fill-color:FieldText!important}
@@ -65,7 +66,7 @@ body:not(.light-mode) #hxaDraftDialog{--ad-bg:#1a2924;--ad-fg:#edf5ef;--ad-soft:
 #hxaDraftDialog .hxad-facets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 #hxaDraftDialog .hxad-facets button{background:var(--ad-bg)!important;color:var(--ad-fg)!important;border-color:var(--ad-line)!important;box-shadow:none!important;margin:0}
 @media(max-width:699px){
- #hxaDraftDialog{inline-size:calc(100% - 24px);max-inline-size:calc(100vw - 24px);overflow-x:hidden}
+ #hxaDraftDialog{inline-size:calc(100% - 16px);max-inline-size:calc(100vw - 16px);max-height:calc(100dvh - 16px)}
  #hxaDraftDialog .hxad-head h2,#hxaDraftForm,#hxaDraftResults,#hxaDraftFooter{min-inline-size:0}
  #hxaDraftDialog #hxaDraftText,
  #hxaDraftDialog .hxad-fields :is(input,select){font-size:17px!important;line-height:1.25}
@@ -114,6 +115,28 @@ body:not(.light-mode) #hxaDraftDialog{--ad-placeholder:#a2b5ac;--ad-entry:#202f2
 }
 #hxaDraftDialog .hxad-clarification{grid-column:1/-1;font-size:13px;margin-top:8px;min-width:0}
 #hxaDraftDialog .hxad-clarification summary{cursor:pointer;color:var(--ad-fg);font-weight:600;min-height:28px;display:list-item}
-#hxaDraftDialog .hxad-clarification label{display:grid;gap:4px;margin:6px 0}
-#hxaDraftDialog .hxad-clarification input{width:100%;box-sizing:border-box;font-size:16px;min-width:0}
+#hxaDraftDialog .hxad-clarification label{display:grid;gap:6px;margin:8px 0}
+#hxaDraftDialog .hxad-clarification label span{font-weight:600;line-height:1.35}
+#hxaDraftDialog .hxad-clarification[open]{border-top:1px solid var(--ad-line);padding-top:8px}
+#hxaDraftDialog .hxad-clarification .hxad-correction-help{font-size:12px;color:var(--ad-placeholder);line-height:1.45;margin:4px 0}
+#hxaDraftDialog .hxad-clarification input{width:100%;box-sizing:border-box;font-size:16px;min-width:0;background:var(--ad-entry);padding:10px 12px}
+#hxaDraftDialog .hxad-clarification input::placeholder{color:var(--ad-placeholder)!important;-webkit-text-fill-color:var(--ad-placeholder)!important;opacity:1;font-weight:400}
 #hxaDraftDialog .hxad-clarification button{margin:4px 6px 4px 0}
+
+/* In a very short viewport, allow the whole dialog to scroll rather than hide controls. */
+@media(max-height:400px){#hxaDraftDialog[open]{display:block;overflow:auto}#hxaDraftResults{overflow:visible;scrollbar-gutter:auto}}
+@media(forced-colors:active){#hxaDraftDialog .hxad-clarification input::placeholder{color:GrayText!important;-webkit-text-fill-color:GrayText!important}}
+
+/* Wide screens: the two collapsed secondary actions share a single row.
+   Opening either one restores the full-width detail/correction layout. */
+@media(min-width:1000px){
+ #hxaDraftDialog .hxad-card-ready:has(> .hxad-fields):not(:has(> .hxad-detail[open],> .hxad-clarification[open],> .hxad-note:not(.hxad-product-note),> button,> p:not(.hxad-product-note))){
+  grid-template-columns:minmax(230px,1fr) minmax(0,1.7fr) minmax(145px,.55fr);
+  gap:4px 12px
+ }
+ #hxaDraftDialog .hxad-card-ready:has(> .hxad-fields):not(:has(> .hxad-detail[open],> .hxad-clarification[open],> .hxad-note:not(.hxad-product-note),> button,> p:not(.hxad-product-note)))>h3{grid-area:1/1}
+ #hxaDraftDialog .hxad-card-ready:has(> .hxad-fields):not(:has(> .hxad-detail[open],> .hxad-clarification[open],> .hxad-note:not(.hxad-product-note),> button,> p:not(.hxad-product-note)))>.hxad-fields{grid-area:1/2/2/4}
+ #hxaDraftDialog .hxad-card-ready:has(> .hxad-fields):not(:has(> .hxad-detail[open],> .hxad-clarification[open],> .hxad-note:not(.hxad-product-note),> button,> p:not(.hxad-product-note)))>.hxad-product-note{grid-area:2/1}
+ #hxaDraftDialog .hxad-card-ready:has(> .hxad-fields):not(:has(> .hxad-detail[open],> .hxad-clarification[open],> .hxad-note:not(.hxad-product-note),> button,> p:not(.hxad-product-note)))>.hxad-detail{grid-area:2/2;margin:0}
+ #hxaDraftDialog .hxad-card-ready:has(> .hxad-fields):not(:has(> .hxad-detail[open],> .hxad-clarification[open],> .hxad-note:not(.hxad-product-note),> button,> p:not(.hxad-product-note)))>.hxad-clarification{grid-area:2/3;margin:0}
+}
