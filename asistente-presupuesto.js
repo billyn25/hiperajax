@@ -277,12 +277,38 @@ const supportsVibration=p=>{
 const photoRefusal=()=>/\b(?:(?:pero )?(?:sin|no quiero|no necesito)\s+(?:phod|(?:fotos?|imagenes?)\s+(?:(?:bajo|a) demanda|a peticion))|(?:solo|unicamente)\s+(?:fotos?\s+)?(?:cuando|si)\s+(?:salta|salte|se dispare|se dispara)\s+la alarma)\b/g;
 const photoMarked=term=>Boolean(facetas?.request(term)?.photo||/\b(?:detectores?|sensores?)\s+(?:de\s+)?(?:interior(?:es)?|exterior(?:es)?|fuera|dentro)\s+(?:con|de)\s+(?:fotos?|imagenes?|camara)\b/.test(term));
 const photoAccess=term=>photoRefusal().test(term);
+// The requested item owns the quantity. A recorder mentioned after a camera
+// as its target is context, not a second order line or a recorder request.
+const cameraHead=/^(?:camaras?|(?:bullet|turret|dome)cam(?:s)?(?=\s|[58]|$)|bullets?|domos?|turrets?|aj-(?:bullet|turret|dome)cam-[a-z0-9-]+)(?=\s|$|[58])/;
+const recorderWord=/\b(?:grabador(?:es)?|nvr|dvr)\b|\baj-nvr\d+/;
+function cameraRecorderContext(term){
+ if(!cameraHead.test(term)||!recorderWord.test(term))return null;
+ const negative=/\s+(?:sin (?:un )?|no (?:quiero|necesito) (?:un )?)(?:grabador|nvr|dvr)\s*$/.exec(term);
+ if(negative)return {camera:term.slice(0,negative.index).trim(),negative:true};
+ const target=/\s+(?:para(?: (?:conectar|acoplar|poner|instalar)(?:las|los)? (?:a|al|en))?|(?:compatibles? )?con|en|al|del)\s+(?:(mi|mis|nuestro|nuestra|nuestros|su|sus|tu|tus|el|los|un|una)\s+)?((?:grabador(?:es)?|nvr|dvr)\b[^;]*|aj-nvr\d+[-a-z0-9]*[^;]*)$/.exec(term);
+ const owned=Boolean(target&&/^(?:mi|mis|nuestro|nuestra|nuestros|su|sus|tu|tus)$/.test(target[1]||''));
+ return {camera:target?term.slice(0,target.index).trim():'',target:target?.[2]||term,owned,negative:false};
+}
+function cameraRecorderQuestion(context){
+ if(context.owned)return 'El grabador es existente. Indica su referencia exacta y los canales libres para comprobar la ampliación; no se añade otro grabador.';
+ return '¿El grabador ya existe o quieres añadir uno al presupuesto? Confirma la referencia y los canales libres si ya lo tienes.';
+}
 function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  const q=normalize(text).replace(requestLead,'').replace(/\s+(?:etc\.?|y demas)$/,'').trim();
  const m=qtyRx.exec(q),qty=m?(words[m[1]]??Number(m[1])):1;
  const term=(m?q.slice(m[0].length):q).replace(/^(?:referencia|ref\.?|codigo)\s+/,'').replace(/[.!?]+$/,'');
  const key=compact(term);
  if(!key||qty<1||qty>99)return {title:term||'Partida sin nombre',qty:1,choices:[],pending:'Revisa descripción y cantidad.'};
+ const context=cameraRecorderContext(term);
+ if(context){
+  // Resolve only the camera text and keep its units, exact model, lens and
+  // explicit requirements. An unresolved equipment relationship blocks Add.
+  const part=context.camera?pick(qty+' '+context.camera,source,replaceBrand,basicNeedsPhoto):null;
+  const camera=part&&(part.kind==='camara'||part.kind==='referencia'&&part.choices.length===1&&engineFor(source).cat.get(part.choices[0].ref)?.facts.kind?.value==='camera');
+  if(context.negative&&camera)return {...part,kind:'camara',term:context.camera};
+  return {...(camera?part:{kind:'camara',title:'Cámaras',qty,choices:[],recommend:false,pending:'Concreta el modelo o tipo de cámara.'}),term:context.camera||term,kind:'camara',
+    recorderContext:{owned:context.owned,target:context.target||term,question:cameraRecorderQuestion(context)}};
+ }
  const nvr=/\b(?:grabador(?:es)?|nvr)\b/.test(term);
  const ch=/\b(4|8|16|32|cuatro|ocho)\s+canales?\b/.exec(term)?.[1];
  const channels=(words[ch]??Number(ch))||0;
@@ -1216,8 +1242,10 @@ function refresh(){
  const retention=retentionReview(all.filter(Boolean),input.value);
  const power=powerReview(quoteText,all.filter(Boolean));
  const correctionPending=state.some(s=>s.correctionPending);
- add.disabled=lookupOnly||correctionPending||!ready||conflict||Boolean(bundle.error)||priceCaps.length>0||Boolean(installedError)||Boolean(poeNotice)||Boolean(recordings)||Boolean(events)||Boolean(videoRate)||Boolean(retention)||Boolean(power.hold);
- total.textContent=(correctionPending?'Aplica o cancela la corrección pendiente.':'')||bundle.error||recordings||events||videoRate||retention||installedError||poeNotice||power.hold||(
+ const recorderContextHold=state.find(s=>s.part.recorderContext)?.part.recorderContext.question||'';
+ for(const row of state)if(row.contextConfirm)row.contextConfirm.disabled=!canConfirmNewRecorder(row);
+ add.disabled=lookupOnly||Boolean(recorderContextHold)||correctionPending||!ready||conflict||Boolean(bundle.error)||priceCaps.length>0||Boolean(installedError)||Boolean(poeNotice)||Boolean(recordings)||Boolean(events)||Boolean(videoRate)||Boolean(retention)||Boolean(power.hold);
+ total.textContent=(correctionPending?'Aplica o cancela la corrección pendiente.':'')||(recorderContextHold?'Pendiente de confirmar el grabador.':'')||bundle.error||recordings||events||videoRate||retention||installedError||poeNotice||power.hold||(
   conflict?cameras+' cámaras · '+capacity+' canales':ready?[bundle.note,power.note,fmt(unitTotal(bundle.lines))+' PVP'].filter(Boolean).join(' · '):'');
 
 }
@@ -1270,11 +1298,42 @@ function centralClarifier(s){
  }
  btn.onclick=apply;field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();apply();}});
 }
+function contextNewRecorderPart(s){
+ const ctx=s.part.recorderContext;
+ if(!ctx||ctx.owned||s.part.scope||! /^(?:grabador(?: nvr)?|nvr)(?: de)? (?:4|8|16|32) canales?$/.test(ctx.target))return null;
+ const part=pick('1 '+ctx.target,source);
+ return part?.kind==='grabador'&&part.choices.length?part:null;
+}
+function canConfirmNewRecorder(s){
+ return !!contextNewRecorderPart(s)&&!lookupOnly&&!installed.some(x=>recorderWord.test(x))&&
+  state.filter(row=>row.part.kind==='camara'||row.part.kind==='referencia'&&row.part.choices.some(item=>engineFor(source).cat.get(item.ref)?.facts.kind?.value==='camera')).length===1&&
+  !state.some(row=>row.part.kind==='grabador'||row.part.kind==='referencia'&&row.part.choices.some(item=>engineFor(source).cat.get(item.ref)?.facts.kind?.value==='nvr')||/^grabador nvr\b/.test(normalize(chosen(row)?.description)));
+}
+function confirmNewRecorder(s){
+ if(!canConfirmNewRecorder(s))return;
+ const rec=contextNewRecorderPart(s),q=units(s),selected=chosen(s);
+ if(!Number.isInteger(q)||q<1||q>99){s.contextConfirm?.focus();return;}
+ if(selected)pins.set(s.key,{ref:selected.ref});
+ const {recorderContext,...camera}=s.part;
+ s.part={...camera,qty:q};
+ draw(s);
+ const row={part:rec,key:'grabador|confirmado|'+s.key,card:el('section',undefined,'hxad-card'),parent:null};
+ state.splice(state.indexOf(s)+1,0,row);draw(row);s.card.after(row.card);
+ refresh();row.select?.focus();
+}
 function draw(s){
  const p=s.part,card=s.card;card.replaceChildren();
- s.select=s.qty=s.caption=s.alternativeRows=s.centralQuestion=null;
+ s.select=s.qty=s.caption=s.alternativeRows=s.centralQuestion=s.contextConfirm=null;
  card.className=p.choices.length?'hxad-card hxad-card-ready':'hxad-card hxad-card-pending';
  card.append(el('h3',p.title));
+ if(p.recorderContext){
+  const help=el('p',p.recorderContext.question,'hxad-note');
+  help.setAttribute('role','status');card.append(help);
+  if(contextNewRecorderPart(s)){
+   const confirm=el('button','Añadir también 1 grabador');confirm.type='button';
+   confirm.onclick=()=>confirmNewRecorder(s);s.contextConfirm=confirm;card.append(confirm);
+  }
+ }
  if(p.alternatives){
   card.className='hxad-card hxad-card-pending';
   card.append(el('p','Marca una opción o las dos.','hxad-note'));

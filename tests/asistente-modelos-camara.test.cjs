@@ -67,3 +67,26 @@ test('Cámaras genéricas: todas las cámaras válidas, sin pilas ni accesorios,
  assert.deepEqual(refs(parse('2 camaras de consumo solar especial',cat)[0]),[]);
  assert.deepEqual(refs(parse('2 camaras sin ip',cat)[0]),[]);
 });
+
+test('La cámara es el producto y un grabador indicado como destino nunca hereda su cantidad',()=>{
+ const rows=fixture();
+ for(const q of ['quiero 2 cámaras para un grabador de 4 canales','2 cámaras para el grabador de 4 canales','2 cámaras para mi NVR de 4 canales','2 BulletCam 5W para mi grabador de 4 canales','dos cámaras para conectar al grabador de 4 canales','2 cámaras compatibles con mi grabador de 4 canales','2 cámaras para mi DVR de 4 canales','2 AJ-BULLETCAM-5-W para mi AJ-NVR104']){
+  const parts=parse(q,rows);
+  assert.equal(parts.length,1,q);
+  const x=parts[0];assert.equal(x.kind,'camara',q);assert.equal(x.qty,2,q);assert.ok(x.recorderContext?.question,q);
+  assert.ok(x.choices.length,q);assert.ok(x.choices.every(p=>/^Cámara IP/.test(p.description)),q);
+  if(q.includes('BulletCam')||q.includes('AJ-BULLETCAM'))assert.deepEqual(refs(x),['AJ-BULLETCAM-5-W'],q);
+  if(q.includes('mi '))assert.equal(x.recorderContext.owned,true,q);
+ }
+ for(const q of ['2 camaras y un grabador de 4 canales','2 camaras con un grabador de 4 canales']){
+  assert.deepEqual(parse(q,rows).map(p=>[p.kind,p.qty]),[['camara',2],['grabador',1]],q);
+  assert.equal(parse(q,rows)[0].recorderContext,undefined,q);
+ }
+ assert.deepEqual(parse('grabador de 4 canales',rows).map(p=>[p.kind,p.qty]),[['grabador',1]]);
+ assert.deepEqual(parse('2 camaras sin grabador',rows).map(p=>[p.kind,p.qty]),[['camara',2]]);
+ assert.equal(parse('2 camaras sin grabador',rows)[0].recorderContext,undefined);
+ const absent=rows.filter(p=>p.ref!=='AJ-BULLETCAM-5-W');
+ const missing=parse('2 bulletcam 5w para mi grabador de 4 canales',absent)[0];
+ assert.equal(missing.kind,'camara');assert.equal(missing.qty,2);assert.deepEqual(refs(missing),[]);
+ assert.ok(missing.recorderContext);
+});
