@@ -301,6 +301,12 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  const profile=detectorProfiles.find(p=>p.intent.test(term));
  const colour=colourConstraint(term);
  if(colour.ambiguous)return {title:'Color por confirmar',qty,kind:'color-pendiente',term,choices:[],pending:'Confirma el color de esta partida.'};
+ // A camera family followed by a resolution/colour suffix is a catalogue
+ // model shorthand, not a generic camera query. Keep the camera role so the
+ // same exact CSV relationship is used for accessories.
+ const shorthand=/^(?:camaras?\s+)?(bulletcam|turretcam|domecam)\s*([58])\s*([wb])(?=\s|$)/.exec(term);
+ const powerPhrase=/\b(?:consumo|potencia|vatios?)\b/.test(term);
+ const cameraAlias=shorthand&&!powerPhrase?'AJ-'+shorthand[1].toUpperCase()+'-'+shorthand[2]+'-'+shorthand[3].toUpperCase():'';
  const sku=source.find(p=>compact(p.ref)===key);
  let kind='general',title=term,candidates=[],pending='',approximate=false,domoAlternatives=false,either=false,fire=null;
  const wantsKit=alarmKit.test(term);
@@ -454,9 +460,9 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
   kind='camara';title='Cámara · '+(/\b(?:fuera|exterior(?:es)?)\b/.test(term)?'exterior':'interior');
   pending='¿Qué cámara necesitas en este grupo? Indica el tipo o la referencia.';
  }
- else if(/\b(?:domos?|domecam|turret|turretcam|bullets?|bulletcam)\b/.test(term)){
+ else if(cameraAlias||/\b(?:domos?|domecam|turret|turretcam|bullets?|bulletcam)\b/.test(term)){
   kind='camara';
-  const group=/\b(?:turrets?|turretcam)\b/.test(term)&&!/\bsin\s+turrets?\b/.test(term)?'TURRETCAM':/\b(?:domos?|domecam)\b/.test(term)?'DOMECAM':'BULLETCAM';
+  const group=cameraAlias?shorthand[1].toUpperCase():/\b(?:turrets?|turretcam)\b/.test(term)&&!/\bsin\s+turrets?\b/.test(term)?'TURRETCAM':/\b(?:domos?|domecam)\b/.test(term)?'DOMECAM':'BULLETCAM';
   either=/\bbullets? o domos?\b|\bdomos? o bullets?\b/.test(term);
   const remote=/\bzoom (?:optico )?(?:motorizado|remoto|desde (?:el |la )?(?:movil|app))\b/.test(term);
   const optical=remote||/\b(?:varifocal(?:es)?|zoom optico|zoom de verdad)\b/.test(term);
@@ -473,6 +479,7 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
   const noSd=sdToken.test(term)&&sdNegated.test(term)&&!/\bsin tarjetas?\s+(?:micro\s*)?sd\b/.test(term);
   candidates=source.filter(p=>{
    if(!isProduct(p))return false;
+   if(cameraAlias&&(p.ref.toUpperCase()!==cameraAlias||normalize(p.brand)!=='ajax'||source.filter(r=>r.ref.toUpperCase()===cameraAlias).length!==1))return false;
    const d=normalize(p.description);
    const type=/^AJ-(DOMECAM|TURRETCAM|BULLETCAM)-/i.exec(p.ref)?.[1]?.toUpperCase();
    const isRequestedType=type===group||(domoAlternatives&&type==='TURRETCAM');
@@ -521,6 +528,10 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  if(required&&kind!=='humo'&&!(kind==='foto'&&required==='phod'))candidates=candidates.filter(p=>required==='2g'?!/-4g-/i.test(p.ref)&&/gprs/i.test(p.description):normalize(p.ref+' '+p.description).includes(required));
  if(kind==='central'&&!/\b6\s*v\b/.test(term))candidates=candidates.filter(p=>!/-DC6V-/i.test(p.ref));
  if(kind==='central'&&(cellularAlarm||genericPanel)&&!/\b(?:autonom\w*|sin (?:luz|corriente|electricidad)|battery hub|(?<!sin )bateria)\b/.test(term))candidates=candidates.filter(p=>!/^AJ-HUBBP(?:-|$)/i.test(p.ref));
+ if(kind==='camara'&&powerPhrase&&/\b\d+(?:[.,]\d+)?\s*(?:w|vatios?)\b/.test(term)){
+  candidates=[];pending='Confirma si se refiere al consumo eléctrico o a la referencia de cámara; no se presupone el consumo.';
+ }
+ if(kind==='camara'&&cameraAlias&&!candidates.length)pending='La referencia '+cameraAlias+' no está disponible con los requisitos indicados. Confirma la referencia, color u óptica; no se sustituye automáticamente.';
  const typedExtra=p=>fire&&fire.wanted.length?fireFacts(p).sensors.length-fire.wanted.length:kind==='central'&&asAlarmBase&&!explicitHub&&!/^AJ-HUB2-/i.test(p.ref)?1:kind==='apertura'&&!/\b(?:plus|impacto|inclinacion)\b|doorprotectplus/.test(term)&&/DOORPROTECTPLUS/i.test(p.ref)?1:0;
  const typeRank=p=>domoAlternatives&&/^AJ-TURRETCAM-/i.test(p.ref)?1:0;
  const all=candidates.sort((a,b)=>typedExtra(a)-typedExtra(b)||(rankStock[a.stock]??2)-(rankStock[b.stock]??2)||typeRank(a)-typeRank(b)||(kind==='foto'&&!demand?.outside?Number(Boolean(facetas?.item(a).outside))-Number(Boolean(facetas?.item(b).outside)):0)||(kind==='foto'&&!demand?.demand?Number(Boolean(facetas?.item(a).demand))-Number(Boolean(facetas?.item(b).demand)):0)||a.pvp-b.pvp||a.ref.localeCompare(b.ref));
@@ -623,6 +634,9 @@ function parse(text,source=data,correct=true){
   if(location&&previous&&eligiblePhoto(previous.text)&&!unrelatedPhoto.test(previous.text)){
    previous.text=previous.text+' '+location[1];
    previous.fragment=previous.fragment+', '+text;
+  } else if(previous&&/\b(?:camaras?|bulletcam|turretcam|domecam|bullets?|domos?|turrets?)\b/.test(previous.text)&&/^(?:lente |optica )?\d+(?:[.,]\d+)?\s*mm(?: con tarjetas?\s+(?:micro\s*)?sd)?$/.test(text)){
+   previous.text+=' '+text;
+   previous.fragment+=', '+text;
   } else if(previous&&photoMarked(previous.text)&&photoAccess(text)&&!text.replace(photoRefusal(),' ').trim()){
    previous.text+=' '+text;
    previous.fragment+=', '+text;
