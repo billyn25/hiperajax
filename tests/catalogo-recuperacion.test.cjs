@@ -12,7 +12,8 @@ function harness(mode,stored){
  const console={info(){},warn(){},error(){}};
  const state={calls:[],writes:0,events:[],storage:new Map(stored?[['hx_catalogo_remoto_csv_v8',JSON.stringify(stored)]]:[]),productCount:0,mode};
  const localStorage={getItem:k=>state.storage.get(k)||null,setItem:(k,v)=>state.storage.set(k,v),removeItem:k=>state.storage.delete(k)};
- const prev={textContent:'',title:''}; const $=()=>prev;
+ const prev={textContent:'',title:'',hidden:false},estado={textContent:'',title:'',hidden:false},barra={hidden:true};
+ const $=sel=>sel==='#previewProducto'?prev:sel==='#hxCatalogoEstado'?estado:sel==='#hxCatalogoCarga'?barra:null;
  const window={dispatchEvent:e=>state.events.push(e.type)};
  const Event=class{constructor(type){this.type=type}}; const CustomEvent=Event;
  const CSV_URL='./catalogo_ajax.csv';
@@ -36,7 +37,7 @@ function harness(mode,stored){
   throw Error('unexpected request '+url);
  }
  ${loader}
- return {state,prev,load:cargarCatalogo,parse:parseCSVRobusto175,pending:()=>window.HX_CATALOGO_PVP_PENDIENTE,priceRows:()=>productos,assistantRows:()=>hxCatalogoParaAsistente,snapshot:()=>({products:productos.map(p=>p.name),assistant:hxCatalogoParaAsistente.map(p=>p.name),origin:window.HX_CATALOGO_ORIGEN})}
+ return {state,prev,estado,barra,loading:()=>window.HX_CATALOGO_CARGANDO,load:cargarCatalogo,parse:parseCSVRobusto175,pending:()=>window.HX_CATALOGO_PVP_PENDIENTE,priceRows:()=>productos,assistantRows:()=>hxCatalogoParaAsistente,snapshot:()=>({products:productos.map(p=>p.name),assistant:hxCatalogoParaAsistente.map(p=>p.name),origin:window.HX_CATALOGO_ORIGEN})}
  `;
  return Function('mode','stored','csv','manual','mixed',source)(mode,stored,csv,manual,mixed);
 }
@@ -44,7 +45,7 @@ test('upstream HTML or 502 keeps manual only, never supplier aliases or writes',
  for(const mode of ['html200','failed']){
   const h=harness(mode);await h.load();
   assert.deepEqual(h.snapshot(),{products:['MANUAL-TEST'],assistant:[],origin:'solo manual'});
-  assert.equal(h.state.writes,0);assert.match(h.prev.textContent,/Conector Visiotech no disponible/);
+  assert.equal(h.state.writes,0);assert.match(h.estado.textContent,/Conector Visiotech no disponible/);
   assert.equal(h.state.storage.has('hx_catalogo_remoto_csv_v8'),false);
  }
 });
@@ -58,7 +59,7 @@ test('recover without reload, with authentic filtered rows only, and coalesce co
 test('last valid dated local copy is retained on failure, malformed or future copies rejected',async()=>{
  const good=harness('failed',{ts:Date.now()-10000,csv});await good.load();
  assert.deepEqual(good.snapshot().assistant,['AJ-HUB2-4G-W']);
- assert.equal(good.state.calls.filter(x=>x.includes('catalogo-remoto')).length,1);assert.equal(good.state.writes,0);assert.match(good.prev.textContent,/CSV de respaldo/);
+ assert.equal(good.state.calls.filter(x=>x.includes('catalogo-remoto')).length,1);assert.equal(good.state.writes,0);assert.match(good.estado.textContent,/CSV de respaldo/);
  const older=harness('failed',{ts:Date.now()-49*3600000,csv});await older.load();assert.deepEqual(older.snapshot().assistant,['AJ-HUB2-4G-W']);assert.equal(older.state.writes,0);
  for(const bad of [{ts:Date.now(),csv:'<!DOCTYPE html>'},{ts:Date.now()+49*3600000,csv}]){
   const h=harness('failed',bad);await h.load();assert.deepEqual(h.snapshot().assistant,[]);assert.equal(h.state.storage.has('hx_catalogo_remoto_csv_v8'),false);
@@ -72,7 +73,7 @@ test('supplier mixed valid/missing price cannot borrow cost or another field; ma
  assert.deepEqual(h.assistantRows().filter(p=>p.name!=='AJ-HUB2-4G-W').map(p=>p.pvp),[0,0,0]);
  assert.equal(h.priceRows().find(p=>p.name==='AJ-HUB2-4G-W').pvp,381.10);
  assert.equal(h.priceRows().find(p=>p.name==='AJ-HUB2-4G-W').precio_neto_compra,100);
- assert.match(h.prev.textContent,/3 referencias con PVP pendiente/);
+ assert.doesNotMatch(h.estado.textContent,/PVP pendiente/);assert.doesNotMatch(h.estado.title,/PVP pendiente/);
  assert.equal(h.state.writes,0,'avoid incomplete catalogue sync');
  const header='name;brand;pvp;description;precio_neto_compra;channels';
  const exact=h.parse(header+'\nAJ-MISSING;Ajax;;x;120;8\nAJ-VALID;Ajax;990,50;x;120;8',true);
@@ -80,4 +81,17 @@ test('supplier mixed valid/missing price cannot borrow cost or another field; ma
  assert.equal(h.parse('MANUAL-SKU 168.00')[0].pvp,168);
 });
 
-test('server backup displays original date and never resynchronizes product references',async()=>{const h=harness('backup');await h.load();assert.deepEqual(h.snapshot().assistant,['AJ-HUB2-4G-W']);assert.match(h.prev.textContent,/CSV de respaldo/);assert.match(h.prev.textContent,/Precios y stock de esa fecha/);assert.equal(h.state.writes,0);assert.equal(JSON.parse(h.state.storage.get('hx_catalogo_remoto_csv_v8')).csv,csv);});
+test('server backup displays original date and never resynchronizes product references',async()=>{const h=harness('backup');await h.load();assert.deepEqual(h.snapshot().assistant,['AJ-HUB2-4G-W']);assert.match(h.estado.textContent,/CSV de respaldo/);assert.match(h.estado.textContent,/Precios y stock de esa fecha/);assert.equal(h.state.writes,0);assert.equal(JSON.parse(h.state.storage.get('hx_catalogo_remoto_csv_v8')).csv,csv);});
+
+test('single load status and visual progress are cleared on success and failures',async()=>{
+ for(const mode of ['recovered','mixed','backup','failed']){
+  const h=harness(mode),job=h.load();
+  assert.equal(h.loading(),true);assert.equal(h.prev.hidden,true);assert.equal(h.barra.hidden,false);
+  assert.equal(h.estado.textContent,'Cargando catálogo…');
+  assert.doesNotMatch(h.prev.textContent,/cargando|comprobando/i);
+  await job;
+  assert.equal(h.loading(),false);assert.equal(h.prev.hidden,false);assert.equal(h.barra.hidden,true);
+  assert.doesNotMatch(h.estado.textContent,/cargando|comprobando|PVP pendiente/i);
+  assert.ok(h.state.events.includes('hx:catalogo-fin-carga'));
+ }
+});

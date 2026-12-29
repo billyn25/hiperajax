@@ -3168,17 +3168,15 @@ function cargarCatalogo(){
 async function hxCargarCatalogoUnaVez(){
   let origen = 'remoto + manual';
   const prev = $('#previewProducto');
-  const estadoCatalogo = $('#hxCatalogoEstado');
-  if(estadoCatalogo)estadoCatalogo.textContent='Comprobando catálogo Visiotech…';
+  const estadoCatalogo = $('#hxCatalogoEstado') || prev;
+  const carga = $('#hxCatalogoCarga');
+  const separado=prev&&estadoCatalogo!==prev;
+  const tieneBarra=carga&&carga!==prev&&carga!==estadoCatalogo;
+  window.HX_CATALOGO_CARGANDO=true;
   window.HX_CATALOGO_CACHE=null;
-  let avisoLento = null;
-
-  if(prev){
-    prev.textContent = '⏳ Comprobando catálogo…';
-    avisoLento = setTimeout(()=>{
-      if(prev.textContent.includes('Comprobando')) prev.textContent = '📥 Descargando catálogo Ajax…';
-    }, 2500);
-  }
+  if(separado){prev.hidden=true;prev.title='';}
+  if(estadoCatalogo){estadoCatalogo.textContent='Cargando catálogo…';estadoCatalogo.title='';}
+  if(tieneBarra)carga.hidden=false;
 
   try{
     let baseTxt = '';
@@ -3233,32 +3231,34 @@ async function hxCargarCatalogoUnaVez(){
     window.HX_CATALOGO_PVP_PENDIENTE=[];
     hxCostesVisioCoincidentes.clear();
     const msg = 'No se pudo cargar el catálogo remoto ni la copia local.';
-    if(prev) prev.textContent = msg;
     if(estadoCatalogo)estadoCatalogo.textContent=msg;
+    if(separado)prev.textContent='Selecciona un producto para ver su precio.';
     console.error('Error cargando catálogo:', e);
     cargarSelect();
     renderRecientes();
     pintarResultados('');
     return;
   }finally{
-    if(avisoLento) clearTimeout(avisoLento);
+    window.HX_CATALOGO_CARGANDO=false;
+    if(tieneBarra)carga.hidden=true;
+    if(separado)prev.hidden=false;
+    window.dispatchEvent(new Event('hx:catalogo-fin-carga'));
   }
 
   prepararIndiceBusqueda175();
-  if(prev){
+  if(estadoCatalogo){
     if(origen === 'remoto + manual'){
       const c = window.HX_CATALOGO_CACHE || {};
-      const pendientes=window.HX_CATALOGO_PVP_PENDIENTE||[];
       const fallback=['fallback','browser'].includes(c.source);
       const tipo=fallback?'⚠️ Conector no disponible · CSV de respaldo':c.source==='cache'?'✅ CSV guardado':'✅ CSV descargado';
-      prev.textContent = `${tipo} · ${hxFechaCopiaCatalogo(c.generatedAt)} · ${productos.length} productos.${fallback?' Precios y stock de esa fecha; verifica antes de confirmar.':''}${pendientes.length?' '+pendientes.length+' referencias con PVP pendiente, no disponibles para presupuestar.':''}${c.source==='remote'&&!c.backupSaved?' Respaldo del servidor pendiente; copia en este dispositivo.':''}`;
-      prev.title = pendientes.length ? `PVP pendiente: ${pendientes.join(', ')}` : `Fecha de descarga: ${c.generatedAt||'desconocida'}`;
+      estadoCatalogo.textContent = `${tipo} · ${hxFechaCopiaCatalogo(c.generatedAt)} · ${productos.length} productos.${fallback?' Precios y stock de esa fecha; verifica antes de confirmar.':''}${c.source==='remote'&&!c.backupSaved?' Respaldo del servidor pendiente; copia en este dispositivo.':''}`;
+      estadoCatalogo.title = `Fecha de descarga: ${c.generatedAt||'desconocida'}`;
     }else if(origen==='solo manual'){
-      prev.textContent = `⚠️ Conector Visiotech no disponible. ${productos.length} referencias manuales; el asistente requiere el catálogo del proveedor.`;
+      estadoCatalogo.textContent = `⚠️ Conector Visiotech no disponible. ${productos.length} referencias manuales; el asistente requiere el catálogo del proveedor.`;
     }else{
-      prev.textContent = `⚠️ ${productos.length} productos cargados (copia local + manual, fecha no verificada).`;
+      estadoCatalogo.textContent = `⚠️ ${productos.length} productos cargados (copia local + manual, fecha no verificada).`;
     }
-    if(estadoCatalogo&&estadoCatalogo!==prev){estadoCatalogo.textContent=prev.textContent;estadoCatalogo.title=prev.title;prev.textContent='Selecciona un producto para ver su precio.';}
+    if(separado)prev.textContent='Selecciona un producto para ver su precio.';
   }
   window.HX_CATALOGO_ORIGEN = origen;
 

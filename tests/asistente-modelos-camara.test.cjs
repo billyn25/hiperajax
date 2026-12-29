@@ -42,3 +42,28 @@ test('Óptica separada por coma no es una partida de cuatro unidades, conserva o
  assert.deepEqual(refs(parse('2 bulletcam 5w, 2,8 mm con tarjeta sd',rows)[0]),['AJ-BULLETCAM-5-W']);
  assert.equal(parse('2 bulletcam 5w, 2,8 mm con tarjeta sd',rows).length,1);
 });
+
+test('Cámaras genéricas: todas las cámaras válidas, sin pilas ni accesorios, y elección explícita',()=>{
+ const rows=fixture();
+ const cameraRows=Array.from({length:20},(_,i)=>row('TEST-CAMERA-'+i,'Cámara IP Bullet 5 MP lente 2.8 mm color blanco',{brand:'Safire',family:'Cámaras IP',pvp:120+i}));
+ const junk=[
+  row('TEST-BATT','Batería para cámaras IP',{family:'Pilas'}),
+  row('TEST-SPARE','Cámara IP de demostración',{family:'Repuestos'}),
+  row('TEST-MOUNT','Soporte universal de cámaras',{family:'Accesorios CCTV'}),
+  row('TEST-CAMERA-UNPRICED','Cámara IP Bullet 5 MP',{pvp:0}),
+  row('TEST-CAMERA-EMPTY','Cámara IP Bullet 5 MP',{stock:'unavailable'}),
+  row('TEST-MOTIONCAM','Detector de movimiento con foto para cámaras',{family:'Detectores'})];
+ const cat=[...rows,...cameraRows,...junk];
+ const p=parse('quiero 2 camaras',cat)[0];
+ assert.equal(p.kind,'camara');assert.equal(p.qty,2);assert.equal(p.recommend,false);
+ assert.equal(p.choices.length,26);
+ assert.deepEqual(new Set(refs(p)),new Set([...rows.slice(0,6),...cameraRows].map(x=>x.ref)));
+ const req=parse('2 camaras ip 5 mp',cat)[0];
+ assert.equal(req.qty,2);assert.equal(req.recommend,false);assert.equal(req.choices.length,25);
+ assert.ok(req.choices.every(x=>x.description.includes('5 MP')));
+ const combo=parse('un grabador de 4 canales y 2 camaras',cat);
+ assert.deepEqual(combo.map(p=>[p.kind,p.qty]),[['grabador',1],['camara',2]]);
+ assert.equal(combo[1].choices.length,26);
+ assert.deepEqual(refs(parse('2 camaras de consumo solar especial',cat)[0]),[]);
+ assert.deepEqual(refs(parse('2 camaras sin ip',cat)[0]),[]);
+});
