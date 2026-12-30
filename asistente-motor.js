@@ -36,6 +36,27 @@ function normalizeText(text){
  .replace(/\b(teclados?)\s+con\s+tarjetas?(?=\s*(?:[,;.!?]|$))/gi,'$1 con lector RFID')
  .replace(/\bsolo(?: fotos?)? cuando salta la alarma\b/gi,'sin foto bajo demanda');
 }
+// A purchase head, its mounting role, the target group, and its units are
+// independent dimensions. Target words never become another purchased camera.
+function cameraAccessoryIntent(term, explicitQty){
+ const t=fold(term);
+ const canonical=/^(caja|soporte(?: de (?:pared|poste|techo))?) (?:asociada|asociado)$/.exec(t);
+ if(canonical)return {term:t,quantityMode:explicitQty?'explicit':'per-camera',target:'any'};
+ const head=/^(?:(?:sus?|los?|las?) )?(cajas?|cajitas?|soportes?)\b/.exec(t);
+ if(!head)return null;
+ const remainder=t.slice(head[0].length).trim();
+ const targetPattern=/^(?:de|para|con) (?:(?:las?|los?) )?(?:camaras? )?(camaras?|domos?|domecam|turrets?|turretcam|bullets?|bulletcam|ellas?)$/;
+ const match=/^(?:(?:de )?(conexion(?:es)?|pared|poste|techo)(?: |$))?(?:(?:compatible|compatibles)(?: |$))?(.*)$/.exec(remainder);
+ const mount=match?.[1]||'',tail=match?.[2]?.trim()||'';
+ const destination=tail?targetPattern.exec(tail)?.[1]:'';
+ const mentionsCamera=/\b(?:camaras?|domos?|domecam|turrets?|turretcam|bullets?|bulletcam)\b/.test(remainder);
+ // Do not repurpose other sorts of boxes or supports or discard unknown qualifiers.
+ if(tail&&!destination)return mentionsCamera?{unresolved:true,quantityMode:explicitQty?'explicit':'per-camera'}:null;
+ if(!destination&&!mount&&!explicitQty&&!/^(?:sus?|los?|las?) /.test(t)&&!/^compatibles?$/.test(remainder))return null;
+ const type=head[1].startsWith('caj')||mount.startsWith('conexion')?'caja asociada':mount?'soporte de '+mount+' asociado':'soporte asociado';
+ const target=destination&&/^(?:domo|domecam)/.test(destination)?'domo':destination&&/^turret/.test(destination)?'turret':destination&&/^bullet/.test(destination)?'bullet':'any';
+ return {term:type,quantityMode:explicitQty?'explicit':'per-camera',target};
+}
 const motionHead=/^(?:(?:detector(?:es)?|sensor(?:es)?)\s+(?:de\s+)?movimiento|volumetricos?)(?:\s|$)/;
 function movementIntent(part){
  const t=fold(part.term);
@@ -365,7 +386,7 @@ function resolveIntent(part,interpret,source){
  return {...candidate,term:part.term,fragment:part.fragment,choices,recommend:candidate.recommend!==false,pending:'',intent,semanticNote:'Requisitos comprobados en catálogo.'};
 }
 
-return {normalizeText,annotate,refineDetector,verifyCorrection,resolveBasket,keypadConflict,cat,resolveIntent,detachedRequirement};
+return {normalizeText,cameraAccessoryIntent,annotate,refineDetector,verifyCorrection,resolveBasket,keypadConflict,cat,resolveIntent,detachedRequirement};
 }
 const api={createEngine};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.ajaxAssistantEngine=api;

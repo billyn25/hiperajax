@@ -13,7 +13,7 @@ const normalize=s=>chemicalNotation(s).normalize('NFD').replace(/\p{Diacritic}/g
 const compact=s=>normalize(s).replace(/[^a-z0-9]/g,'');
 const words={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10};
 const number='(?:\\d{1,3}|'+Object.keys(words).join('|')+')';
-const start='alarmas?\\b|(?:sistemas?|equipos?)\\s+de\\s+alarma\\b|central|grabador|nvr\\b|camara|detector|sensor|foto\\s*detector|hub|domo|turret|bullet|motion|door|contacto|sirena|teclado|keypad|home\\s*siren|fire\\s*protect|disco|bateria|pila|switch|fuente|inyector|router|sai\\b|tarjeta|soporte|extensor|referencia';
+const start='alarmas?\\b|(?:sistemas?|equipos?)\\s+de\\s+alarma\\b|central|grabador|nvr\\b|camara|detector|sensor|foto\\s*detector|hub|domo|turret|bullet|motion|door|contacto|sirena|teclado|keypad|home\\s*siren|fire\\s*protect|disco|bateria|pila|switch|fuente|inyector|router|sai\\b|tarjeta|caj(?:a|ita)|soporte|extensor|referencia';
 const boundary=new RegExp('\\s*(?:(?<!\\bpoe)(?<!\\bpoe\\+)\\+|[;,\\n])\\s*|\\s+(?:y\\s+|con\\s+(?!tarjetas?\\s+(?:micro\\s*)?sd\\b))(?=(?:(?:'+number+')\\s+(?:(?:uds?\\.?|unidades?)\\s+(?:de\\s+)?)?|\\d+\\s*[x×]\\s*)?(?:'+start+')|'+number+'\\s+(?!(?:canales?|mpx?|megapixels?|puertos?|vatios?|mm|dias?|v|w|tb|gb|teras?|terabytes?|gigas?|gigabytes?|mbps|mbit/s|fps|fotogramas?)\\b)[a-z])');
 const qtyRx=new RegExp('^('+number+')\\s+');
 // Product-list grammar: explicit units followed by a product head are
@@ -314,6 +314,11 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  const term=(m?q.slice(m[0].length):q).replace(/^(?:referencia|ref\.?|codigo)\s+/,'').replace(/[.!?]+$/,'');
  const key=compact(term);
  if(!key||qty<1||qty>99)return {title:term||'Partida sin nombre',qty:1,choices:[],pending:'Revisa descripción y cantidad.'};
+ const accessory=engineFor(source).cameraAccessoryIntent(term,Boolean(m));
+ if(accessory){
+  const canonical=accessory.term||term;
+  return {kind:'caja-asociada',title:canonical.startsWith('caja')?'Caja de conexiones':'Soporte de cámara',term:canonical,qty,choices:[],pending:accessory.unresolved?'Concreta el soporte y su cámara compatible.':'Elige la cámara a la que corresponde.',quantityMode:accessory.quantityMode,accessoryTarget:accessory.target||'any',accessoryUnresolved:Boolean(accessory.unresolved)};
+ }
  const context=cameraRecorderContext(term);
  if(context){
   // Resolve only the camera text and keep its units, exact model, lens and
@@ -365,9 +370,6 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
   pending='La referencia no está en el catálogo filtrado.';
  }
  else if(/^(?:sin|no quiero|ya tengo)\b/.test(term)){return null;}
- else if(/^(?:caja|soporte(?: de (?:pared|poste|techo))?) (?:asociada|asociado)$/.test(term)){
-  kind='caja-asociada';title=term.startsWith('caja')?'Caja de conexiones':'Soporte de cámara';pending='Elige la cámara a la que corresponde.';
- }
  else if(co2Intent(term)){
   kind='co2';title='Monitor de CO₂ (dióxido de carbono)';
   // A CO₂ monitor is not a CO fire detector. Only select a documented
@@ -959,7 +961,7 @@ function validateDraftPlan(plan,current){
   if(!now||!available(now)||Math.round(now.pvp*100)!==Math.round(before.pvp*100))return no('El PVP, stock o referencia ha cambiado.');
   if(line.parent){
    const parent=groups.get(line.parent),camera=parent&&get(parent.selected.ref);
-   if(!camera||parent.qty!==line.qty||!boxes(camera,current,part.term).some(x=>x.ref===now.ref&&x.stock!=='unavailable'))return no('La relación de compatibilidad del CSV ha cambiado o no está verificada.');
+   if(!camera||parent===line||part.kind!=='caja-asociada'||!['camara','referencia'].includes(parent.part.kind)||!/^camara\b/.test(normalize(camera.description))||part.accessoryUnresolved||!matchesCameraGroup(parent.part,part.accessoryTarget,camera)||part.quantityMode!=='explicit'&&parent.qty!==line.qty||!boxes(camera,current,part.term).some(x=>x.ref===now.ref&&x.stock!=='unavailable'))return no('La relación de compatibilidad del CSV ha cambiado o no está verificada.');
   }else if(part.kind==='caja-asociada')return no('No hay una cámara asignada.');
   else{
    // Recheck the explicit typed requirements, even when the description is unchanged.
@@ -977,7 +979,31 @@ function validateDraftPlan(plan,current){
  const bundle=checkBundle(verified);
  return bundle.error?fail(bundle.error):{ok:true,lines:bundle.lines};
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector,clarifyCentral,readInstalled,installedConstraint,validateDraftPlan};
+// Resolve only a unique intended group; do not infer a group from accessory
+// catalogue words or choose one of multiple equally plausible camera groups.
+function matchesCameraGroup(p,target,selected){
+ if(!target||target==='any')return true;
+ const lexical={
+  domo:/\b(?:domos?|domecam)\b/i,
+  turret:/\b(?:turrets?|turretcam)\b/i,
+  bullet:/\b(?:bullets?|bulletcam)\b/i
+ }[target];
+ const model={domo:/DOMECAM/i,turret:/TURRETCAM/i,bullet:/BULLETCAM/i}[target];
+ return Boolean(lexical?.test(p.term)||p.kind==='referencia'&&model?.test(selected?.ref||p.choices?.[0]?.ref||''));
+}
+function associateCameraAccessories(parts){
+ const cameraPart=p=>p.kind==='camara'||(p.kind==='referencia'&&p.choices.length===1&&/^camara\s+(?:ip|bullet|turret|domo|dome)\b/.test(normalize(p.choices[0].description))&&isProduct(p.choices[0]));
+ const cameras=parts.filter(cameraPart), associations=new Map();
+ for(let i=0;i<parts.length;i++){
+  const p=parts[i],previous=parts[i-1];
+  if(p.kind!=='caja-asociada'||p.accessoryUnresolved)continue;
+  const matching=cameras.filter(c=>matchesCameraGroup(c,p.accessoryTarget));
+  const parent=matching.length===1?matching[0]:p.inline&&previous&&matching.includes(previous)?previous:null;
+  if(parent)associations.set(p,parent);
+ }
+ return associations;
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={pick,parse,interpret,unitTotal,boxes,pastedRequest,checkBundle,clarifyDetector,clarifyCentral,readInstalled,installedConstraint,validateDraftPlan,associateCameraAccessories};
 if(typeof window!=='undefined')window.HXA_VALIDATE_PLAN=validateDraftPlan;
 
 if(typeof document==='undefined')return;
@@ -1067,7 +1093,7 @@ $('Close').onclick=()=>dialog.close();
 dialog.addEventListener('close',()=>{reset();pins.clear();input.value='';open.focus({preventScroll:true});});
 input.addEventListener('input',reset);
 function chosen(s){const ref=s?.select?.value;return ref?s.part.choices.find(p=>p.ref===ref)??null:null;}
-function units(s){return !s?NaN:s.qty?Number(s.qty.value):units(s.parent);}
+function units(s){return !s?NaN:s.qty?Number(s.qty.value):s.part?.kind==='caja-asociada'&&s.part.quantityMode==='explicit'?s.part.qty:units(s.parent);}
 function quantities(){
  const line=s=>{const p=chosen(s),q=units(s);return p&&p.stock!=='unavailable'&&Number.isInteger(q)&&q>=1&&q<=99?{...p,qty:q,scope:s.part.scope||''}:null;};
  return state.flatMap(s=>{
@@ -1262,7 +1288,7 @@ function refresh(){
   row.centralQuestion.summary.textContent=q||'Corregir central';
   row.centralQuestion.question.textContent=q||'¿Qué quieres cambiar de esta central?';
  }
- for(const s of state){if(s.caption){const n=units(s);s.caption.textContent='Referencia · '+(n>0?n+' uds., una por cámara':'una por cámara');}}
+ for(const s of state){if(s.caption){const n=units(s);s.caption.textContent=s.part.quantityMode==='explicit'?'Referencia · cantidad independiente':'Referencia · '+(n>0?n+' uds., una por cámara':'una por cámara');}}
  const all=quantities(),ready=all.length>0&&all.every(Boolean);
  const cameraRows=state.filter(s=>s.part.kind==='camara'||/^camaras? ip\b/.test(normalize(chosen(s)?.description)))
   .map(s=>({product:chosen(s),qty:units(s)||0}));
@@ -1425,7 +1451,7 @@ function draw(s){
  }
  if(p.approximate)card.append(el('p','Referencia parecida. Confirma cuál querías.'));
  if(!p.choices.length){
-  if(p.kind==='camara'&&p.qty)card.append(el('p',p.qty+' uds.','hxad-note'));
+  if((p.kind==='camara'||p.kind==='caja-asociada'&&p.quantityMode==='explicit')&&p.qty)card.append(el('p',p.qty+' uds.','hxad-note'));
   card.append(el('p',p.pending,'hxad-note'));
   if(p.fragment&&(p.kind==='cantidad-pendiente'||p.kind==='color-pendiente'||p.kind==='general'))card.append(el('p',p.fragment,'hxad-note'));
   if(p.options?.length){
@@ -1444,10 +1470,10 @@ function draw(s){
   return;
  }
  const fields=el('div',undefined,'hxad-fields');
- if(p.kind!=='caja-asociada'){
+ if(p.kind!=='caja-asociada'||p.quantityMode==='explicit'){
   const l=el('label','Ud.');s.qty=el('input');s.qty.type='number';s.qty.min='1';s.qty.max='99';s.qty.inputMode='numeric';s.qty.value=p.qty;s.qty.oninput=refresh;l.append(s.qty);fields.append(l);
  }
- const caption=el('span',p.kind==='caja-asociada'?'Referencia · una por cámara':'Referencia');
+ const caption=el('span',p.kind==='caja-asociada'?(p.quantityMode==='explicit'?'Referencia · cantidad independiente':'Referencia · una por cámara'):'Referencia');
  const l=el('label');l.append(caption);s.caption=p.kind==='caja-asociada'?caption:null;
  s.select=el('select');s.select.append(el('option','Elige la referencia'));s.select.firstChild.value='';
  const optionGroups=new Map();
@@ -1493,6 +1519,7 @@ function draw(s){
  detectorClarifier(s);centralClarifier(s);
 }
 function updateBoxes(s){
+ if(s.part.quantityMode==='explicit'&&s.qty)s.part.qty=Number(s.qty.value);
  const v=chosen(s.parent);
  const matches=boxes(v,source,s.part.term);
  if(s.part.inline&&s.parent){
@@ -1596,15 +1623,9 @@ function searchNow(){
  if(caps.length)notice.textContent='Límite: '+caps.join(' · ')+'. Falta comprobar el precio final.';
  if(!parts.length){if(!caps.length)notice.textContent=installed.length?'Indica qué quieres añadir al equipo que ya tienes.':'Describe el material que necesitas.';return;}
  
- const cameraPart=p=>p.kind==='camara'||(p.kind==='referencia'&&p.choices.length===1&&/^camara\s+(?:ip|bullet|turret|domo|dome)\b/.test(normalize(p.choices[0].description))&&isProduct(p.choices[0]));
- const cameras=parts.filter(cameraPart);
- const associations=new Map();
- for(let i=0;i<parts.length;i++){
-  const p=parts[i], previous=parts[i-1];
-  if(p.kind!=='caja-asociada')continue;
-  const parent=cameras.length===1?cameras[0]:p.inline&&previous&&cameraPart(previous)?previous:null;
-  if(parent)associations.set(p,parent);
-  else if(cameras.length>1)p.pending='Indica para qué grupo de cámaras quieres este accesorio.';
+ const associations=associateCameraAccessories(parts);
+ for(const p of parts.filter(p=>p.kind==='caja-asociada')){
+  if(!associations.has(p)&&!p.accessoryUnresolved)p.pending='Indica para qué grupo de cámaras quieres este accesorio.';
  }
  const keys=new Map(),rows=new Map();
  for(const part of parts){
@@ -1629,7 +1650,7 @@ add.onclick=()=>{
  const bundle=checkBundle(items);
  if(bundle.error)return refresh();
  const selectedRows=state.flatMap(s=>s.alternativeRows?s.alternativeRows.filter(r=>r.checkbox.checked):[s]);
- const plan=selectedRows.map(s=>({key:s.key,parent:s.parent?.key??null,part:{kind:s.part.kind,term:s.part.term,scope:s.part.scope,intent:s.part.intent},selected:chosen(s),qty:units(s)}));
+ const plan=selectedRows.map(s=>({key:s.key,parent:s.parent?.key??null,part:{kind:s.part.kind,term:s.part.term,scope:s.part.scope,intent:s.part.intent,quantityMode:s.part.quantityMode,accessoryTarget:s.part.accessoryTarget,accessoryUnresolved:s.part.accessoryUnresolved},selected:chosen(s),qty:units(s)}));
  if(window.HX_CATALOGO_ASISTENTE?.append(bundle.lines.map(({scope,...item})=>item),plan))dialog.close();
  else notice.textContent=window.HX_CATALOGO_ASISTENTE?.lastError||'No se añadieron las partidas. Revisa las referencias o vuelve a buscar.';
 };
