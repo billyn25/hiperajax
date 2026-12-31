@@ -68,6 +68,14 @@ function label(p,kind){
   const mp=d.match(/\b(\d+)\s*(?:mpx?|megapix)/)?.[1];
   return [mp?mp+' MP':'',lens?lens+' mm':'',/luz blanca/.test(d)?'Luz blanca':'',/varifocal/.test(d)?'Varifocal':'',/-B$/i.test(sku)?'Negra':/-W$/i.test(sku)?'Blanca':''].filter(Boolean).join(' · ');
  }
+ if(kind==='switch-poe'||kind==='grabador'){
+  const proof=semanticEngine.poeEvidence(p.description);
+  if(proof.count!==null){
+   const network=proof.count===0?'Sin salidas PoE':proof.count+' puertos PoE'+(proof.tier>0?'+'.repeat(proof.tier):'')+(proof.gigabit?' gigabit':'');
+   const ch=kind==='grabador'?/\b(\d+)\s*canales?\b/.exec(normalize(p.description))?.[1]:null;
+   return [ch?ch+' canales':'',network].filter(Boolean).join(' · ');
+  }
+ }
  const known=detectorName[kind]?.(sku);
  if(known)return [known,/-B$/i.test(sku)?'Negro':/-W$/i.test(sku)?'Blanco':''].filter(Boolean).join(' · ');
  const colour=/-B$/i.test(sku)?' · negro':/-W$/i.test(sku)?' · blanco':'';
@@ -152,38 +160,21 @@ function readClauseQuantity(clause){
  return {text:first||last?counts[0]+' '+body:head,quantityIssue:false};
 }
 // Distinguish powered sockets from upload / total sockets. Unknown is not zero.
-function poePortCount(product){
- const description=normalize(product?.description);
- if(/\b(?:sin poe|no poe|sin puertos? poe|0\s+puertos? poe)\b/.test(description))return 0;
- const counts=[...description.matchAll(/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\b\+{0,2}/g)].filter(m=>!/^\s+(?:de\s+)?(?:entrada\b|in\b|uplink\b)/.test(description.slice(m.index+m[0].length)));
- const distinct=[...new Set(counts.map(m=>Number(m[1])))];
- return distinct.length===1?distinct[0]:null;
-}
+function poePortCount(product){return semanticEngine.poeEvidence(product?.description).count;}
 // Gigabit on the uplink is not gigabit on the powered ports.
-function gigabitPoe(product){
- const text=normalize(product?.description);
- const wanted=poePortCount(product);
- return wanted!==null&&wanted>0&&[...text.matchAll(/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\+{0,2}\s+(?:de\s+)?(?:10\s*\/\s*100\s*\/\s*1000(?:\s*mbps)?|gigabit|1\s*gbps)\b/g)].some(m=>Number(m[1])===wanted&&!/^\s+(?:de\s+)?(?:entrada\b|in\b|uplink\b)/.test(text.slice(m.index+m[0].length)));
-}
-const isPoeSwitch=p=>/^(?:switch|conmutador)\b/.test(normalize(p?.description))&&poePortCount(p)!==0&&/\bpoe\b/.test(normalize(p?.description));
+function gigabitPoe(product){return semanticEngine.poeEvidence(product?.description).gigabit;}
+const isPoeSwitch=p=>/^(?:switch|conmutador)\b/.test(normalize(p?.description))&&poePortCount(p)>0;
 
 function switchTopology(term){
- const input=/\b(?:sin (?:enchufe|toma de corriente|alimentacion local)|alimentad(?:[oa]s?|or) (?:por|mediante|desde)\s+(?:poe(?:\+{1,2})?|802\.3(?:af|at|bt))|(?:entrada|alimentacion)\s+poe(?:\+{1,2})?)/.test(term);
- const tier=/\b(?:\d{1,2}\s+puertos?\s+(?:rj45\s+)?|switch\s+(?:de\s+)?)poe(\+{1,2})(?!\+)/.exec(term)?.[1];
+ const input=/\b(?:sin (?:enchufe|toma de corriente|alimentacion local)|alimentad(?:[oa]s?|or) (?:por|mediante|desde)\s+(?:poe(?:\+{1,2})?|802\.3(?:af|at|bt))|(?:entrada|alimentacion)\s+poe(?:\+{1,2})?|poe\+{0,2}\s+(?:de\s+)?entrada)/.test(term);
  const long=/\b(?:a|hasta|de|tiradas? de)\s+(\d{2,4})\s*(?:m\b|metros?\b)/.exec(term)?.[1];
  const longRun=Number(long)>100;
- return {input,tier,longRun,meters:Number(long)||0};
+ return {input,longRun,meters:Number(long)||0};
 }
 function poweredPoeInput(product){
  const d=normalize(product?.description);
  if(/\b(?:sin|no admite)\s+entrada\s+poe\b/.test(d))return false;
  return /\b(?:puerto\s+poe\+{0,2}\s+(?:de\s+)?entrada|poe\+{0,2}\s+in\b|entrada\s+poe\+{0,2}|alimentacion\s+(?:mediante|por)\s+poe\+{0,2})/.test(d);
-}
-function outputTier(product,tier){
- const d=normalize(product?.description);
- // The number describes output sockets, never a single PoE input or uplink.
- const advertised=/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?poe(\+{1,2})(?!\+)(?!\s+(?:de\s+)?(?:entrada|in\b))/.exec(d);
- return Boolean(advertised&&Number(advertised[1])===poePortCount(product)&&advertised[2].length>=tier.length);
 }
 function switchTopologyHold(part,product){
  if(part.kind!=='switch-poe'||!product)return '';
@@ -394,15 +385,20 @@ function pick(text,source=data,replaceBrand=false,basicNeedsPhoto=false){
  else if(nvr){
   kind='grabador';title='Grabador'+(channels?' de '+channels+' canales':'')+(brand?' · '+brand.toUpperCase():'');
   if(!channels)pending='¿De cuántos canales?';
-  else candidates=source.filter(p=>isProduct(p)&&/^AJ-NVR\d|^DS-7\d|NVR/i.test(p.ref)&&/^grabador nvr\b/i.test(normalize(p.description))&&new RegExp('(?:^|[^0-9])'+channels+'\\s*(?:canales?|ch)\\b').test(normalize(p.description).slice(0,65))&&(!/\bpoe\b/.test(term)||(/\bsin (?:puertos? )?poe\b/.test(term)?poePortCount(p)===0:poePortCount(p)>0)));
+  else {
+   const allowed=/\bpoe\b/.test(term)?new Set(engineFor(source).networkChoices(term,'grabador').map(p=>p.ref)):null;
+   candidates=source.filter(p=>isProduct(p)&&/^AJ-NVR\d|^DS-7\d|NVR/i.test(p.ref)&&/^grabador nvr\b/i.test(normalize(p.description))&&new RegExp('(?:^|[^0-9])'+channels+'\\s*(?:canales?|ch)\\b').test(normalize(p.description).slice(0,65))&&(!allowed||allowed.has(p.ref)));
+  }
  }
- else if(/^switch\b/.test(term)&&/\bpoe\b/.test(term)){
-  kind='switch-poe';title='Switch PoE';
-  const ports=/\b(\d{1,2})\s+puertos?\b/.exec(term)?.[1];
-  const giga=/\b(?:gigas?|gigabit|gigabit ethernet|1\s*gbps|1000\s*mbps)\b/.test(term);
+ else if(/^(?:switch|conmutador)\b/.test(term)&&/\bpoe\b/.test(term)){
+  kind='switch-poe';
+  const intent=semanticEngine.networkIntent(term,kind);
+  const negative=intent.requirements.some(r=>r.field==='poeOutput'&&r.value===false);
+  title=negative?'Switch sin PoE':'Switch PoE';
   const topology=switchTopology(term);
-  candidates=source.filter(p=>isProduct(p)&&isPoeSwitch(p)&&(!ports||poePortCount(p)===Number(ports))&&(!giga||gigabitPoe(p))&&(!topology.tier||outputTier(p,topology.tier))&&(!topology.input||poweredPoeInput(p)));
-  if(!candidates.length)pending='No hay un switch con los puertos PoE'+(giga?' gigabit':'')+' pedidos confirmados en el catálogo.';
+  candidates=engineFor(source).networkChoices(term,kind).filter(p=>isProduct(p)&&(!topology.input||poweredPoeInput(p)));
+  if(!candidates.length)pending=intent.conflict?'Confirma si necesitas salidas PoE o un switch sin PoE.':'No hay un switch con los requisitos de red confirmados en el catálogo.';
+
  }
  else if(storage?.disk){
   kind='disco';title='Disco'+(storage.capacity?' de '+facetas.storageText(storage.capacity):'');
@@ -646,7 +642,7 @@ const rateNumber=String.raw`\d{1,4}(?:[.,]\d{1,3})?`;
 const rateUnits=String.raw`(?:mbps|mbit\s*\/\s*s|fps|fotogramas?\s+por\s+segundo)`;
 const detachedRate=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*(?:(?:al menos|minimo(?: de)?|mas de|hasta)\s+)?`+rateNumber+String.raw`\s*`+rateUnits+String.raw`\b`);
 const detachedResolution=new RegExp(String.raw`^(?:(?:y|con|de|a)\s+)*`+rateNumber+String.raw`\s*(?:mpx?|megapixels?|k)(?:\s+de\s+resolucion)?$`);
-const inboundRequest=()=>new RegExp(String.raw`(?:(al menos|minimo(?: de)?|mas de|hasta)\s+)?(`+rateNumber+String.raw`)\s*(?:mbps|mbit\s*\/\s*s)\s+(?:de\s+)?(?:entrada|entrantes?|de ancho de banda entrante)\b`,'g');
+const inboundRequest=semanticEngine.inboundRequest;
 const retentionPattern=()=>/\b(?:(?:(?:para\s+)?grabar\s+(?:durante\s+)?|(?:guardar|conservar)\s+)(\d{1,3})\s+dias?(?:\s+(?:seguidos|continuos|ininterrumpidos))?|(\d{1,3})\s+dias?\s+de\s+(?:grabacion|retencion|archivo)(?:\s+(?:continua|continuo|por eventos?))?)\b/g;
 function resolvePart(part,source,basicNeedsPhoto=false){
  if(!part)return part;
@@ -674,6 +670,10 @@ function parse(text,source=data,correct=true){
   corrections.push({zone,amount:words[amount]??Number(amount),box:/\bcaj(?:a|ita)s?\b/.test(whole)});
   return '; ';
  });
+ const commercial=semanticEngine.orderScope(corrected);
+ corrected=commercial.text;
+ // A requirement about recording without external storage is not a disk order.
+ corrected=corrected.replace(/\b((?:camaras?|domos?|turrets?|bullets?)(?:\s+ip)?)\s+que\s+no\s+necesit(?:e|en)\s+(?:un\s+)?discos?(?: duros?)?\b/g,(_,head)=>{commercial.issues.push('Confirma si quieres grabación en la cámara (por ejemplo MicroSD), o un grabador sin disco adicional.');return head;});
  const accessory=new RegExp(String.raw`(?:^|\b(?:y|con)\s+|[;+,]\s*|(?<=\S)\s+(?=sus?\s+(?:cajas?|cajitas?|soportes?)\b))(?:(sus?|las?|los?)\s+)?(cajas?|cajitas?|soportes?)(?:\s+de\s+(conexion(?:es)?|pared|poste|techo))?(?:\s+(compatibles?))?(?:\s+(?:(?:de|para|con)\s+(?:las?\s+)?(camaras?|ellas?)))?(?=\s*(?:[,;.+!?]|\b(?:y|con)\s+|$)|\s+`+implicitAmount+implicitRole+')','g');
  corrected=corrected.replace(accessory,(whole,article,name,mount,compatible,camera,offset,all)=>{
   if(!camera&&!article&&!mount&&!compatible)return whole;
@@ -690,7 +690,8 @@ function parse(text,source=data,correct=true){
  corrected=corrected.replace(/(?:[.;]|^)[ \t]*(?:(?:quiero )?grabar (?:las )?(?:dos|2|ambas) vistas(?: por separado)?|una sola (?:imagen|vista)|vista panoramica unificada)(?=\s*(?:[.;]|$))/g,'; ');
  corrected=corrected.replace(retentionPattern(),' ');
  // A standalone technical rate is never a quote line. Keep raw requirements for review.
- corrected=corrected.replace(inboundRequest(),' ').replace(/\bcon\s*(?=[;,.!?]|$)/g,'');
+ const inbound=semanticEngine.inboundIntent(corrected);
+ corrected=corrected.replace(inboundRequest(),' ').replace(/\bcon\s+(?=y\s+)/g,'').replace(/\bcon\s*(?=[;,.!?]|$)/g,'');
  const viewingTail=/\bpara\s+(?:ver(?:los?|las?)?|visualizar(?:los?|las?)?|mostrar(?:los?|las?)?)\s+([^;,.!?+]+)(?=[;,.!?+]|$)/g;
  corrected=corrected.replace(viewingTail,(phrase,tail)=>{
   if(!/\b(?:simultane[ao](?:s|mente)?|a la vez|al mismo tiempo)\b/.test(tail)||
@@ -793,9 +794,14 @@ function parse(text,source=data,correct=true){
    if(update.box&&!result[row+1]?.inline)result.splice(row+1,0,{kind:'caja-asociada',title:'Caja de conexiones',term:'caja asociada',qty:1,choices:[],pending:'Elige primero la cámara.',inline:true});
   }
  }
+ for(const message of commercial.issues)result.push({kind:'alcance-pendiente',title:'Alcance del material por confirmar',term:message,qty:null,choices:[],pending:message});
  if(chunks.length>10)result.push({title:'Resto de la lista',qty:1,choices:[],pending:'Divide este pedido en dos búsquedas.'});
  const cameraParts=result.filter(x=>x.kind==='camara');
  const recParts=result.filter(x=>x.kind==='grabador');
+ if(inbound.matches.length){
+  if(inbound.conflict||recParts.length!==1||recParts[0].qty!==1){result.push({kind:'alcance-pendiente',title:'Entrada de vídeo por confirmar',term:'ancho de banda de entrada',qty:null,choices:[],pending:'Confirma a qué grabador se aplica el ancho de banda de entrada.'});}
+  else {const rec=recParts[0];rec.term+=' '+inbound.phrases.join(' ');}
+ }
  const routed=chunks.some(x=>/\b(?:para|al|en)\s+(?:el\s+)?(?:primero|segundo|tercero|cuarto|otro|grabador\s*\d+)\b/.test(x));
  if(routed&&cameraParts.length&&recParts.length){
   result.push({kind:'asignacion-pendiente',title:'Reparto de cámaras por revisar',qty:null,choices:[],pending:'Indica cuántas cámaras van a cada grabador antes de añadir.'});
@@ -951,7 +957,7 @@ function validateDraftPlan(plan,current){
  for(const r of current){const key=String(r.ref).trim().toUpperCase();if(index.has(key))index.set(key,null);else index.set(key,r);}
  const get=ref=>index.get(String(ref).trim().toUpperCase());
  for(const line of plan){
-  if(!line?.key||groups.has(line.key)||!line.part||!line.selected||!Number.isInteger(line.qty)||line.qty<1||line.qty>99)return fail('Revisa las partidas y sus unidades.');
+  if(!line?.key||groups.has(line.key)||!line.part||line.part.kind==='alcance-pendiente'||!line.selected||!Number.isInteger(line.qty)||line.qty<1||line.qty>99)return fail('Revisa las partidas y sus unidades.');
   groups.set(line.key,line);
  }
  const verified=[];
@@ -1023,7 +1029,9 @@ function readInstalled(value){
   if(declaresOwned.test(clause)){owned.push(clause);return [];}
   return [{text:text.trim(),asks:asks.test(clause)}];
  });
- return {query:owned.length?query.map(x=>x.asks?x.text.replace(requestLead,''):x.text).filter(Boolean).join(' ; '):value,owned};
+ const remaining=owned.length?query.map(x=>x.asks?x.text.replace(requestLead,''):x.text).filter(Boolean).join(' ; '):value;
+ const scoped=semanticEngine.orderScope(normalize(String(remaining).replace(/\n/g,' ; ')),true);
+ return {query:scoped.owned.length?scoped.text:remaining,owned:[...owned,...scoped.owned.map(x=>x.text)]};
 }
 function installedConstraint(owned,query,items,cameras,newRecorders){
  const recorders=owned.filter(x=>/\b(?:grabador(?:es)?|nvr|dvr)\b/.test(x)||/\baj-nvr\d+/.test(x));
@@ -1205,19 +1213,12 @@ function retentionReview(all,raw){
 function videoRateReview(rec,recorders,raw){
  const text=normalize(raw);
  if(!/\b(?:nvr|grabador)\b/.test(text)&&!rec)return '';
- const inbound=[...text.matchAll(inboundRequest())];
- if(inbound.length){
-  const product=rec&&chosen(rec);
-  const desc=normalize(product?.description);
-  const documented=[...desc.matchAll(/\b(?:ancho de banda (?:total )?(?:de entrada|entrante)|(?:entrada|entrante)\s*:)\s*:?\s*(?:hasta\s+)?(\d{1,4}(?:[.,]\d{1,3})?)\s*(?:mbps|mbit\s*\/\s*s)\b/g)].map(m=>Number(m[1].replace(',','.')));
-  const negated=/\b(?:sin|no quiero|no necesito|no hace falta|en vez de)\b/.test(text);
-  if(negated||recorders!==1||documented.length!==1||!product)return 'Confirma el ancho de banda de entrada del grabador; no basta con el dato de salida.';
-  for(const [,qualifier,value] of inbound){
-   const required=Number(value.replace(',','.'));
-   if(!required)return 'Confirma el ancho de banda de entrada solicitado.';
-   if(documented[0]<required||qualifier==='mas de'&&documented[0]===required)
-    return 'No cumple: el grabador admite '+documented[0]+' Mbps de entrada; se pidieron '+(qualifier==='mas de'?'más de ':'')+required+' Mbps.';
-  }
+ const requested=semanticEngine.inboundIntent(rec?.part?.term||'');
+ if(requested.matches.length){
+  const product=rec&&chosen(rec),proof=semanticEngine.inboundEvidence(product?.description);
+  if(requested.conflict||recorders!==1||proof.value===null||!product)return 'Confirma el ancho de banda de entrada del grabador; no basta con el dato de salida.';
+  for(const req of requested.requirements)if(proof.value<req.value||req.op==='gt'&&proof.value===req.value)
+   return 'No cumple: el grabador admite '+proof.value+' Mbps de entrada; se pidieron '+(req.op==='gt'?'más de ':'')+req.value+' Mbps.';
  }
  const wantsFullView=text.split(/[;,.!?]/).some(clause=>{
   const view=/\b(?:ver(?:los?|las?)?|visualizar(?:los?|las?)?|mostrar(?:los?|las?)?|en directo|vista en vivo)\b/.exec(clause);

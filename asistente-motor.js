@@ -1,6 +1,141 @@
 (function(){
 'use strict';
 const K=typeof module!=='undefined'&&module.exports?require('./asistente-conocimiento.js'):globalThis.ajaxKnowledge;
+// Network constraints apply to a device role, not every mention of PoE.
+// A request for powered output is distinct from a request about its upstream feed.
+function inboundIntent(term){
+ const t=String(term??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
+ const matches=[...t.matchAll(K.inboundRequest())];
+ let conflict=false;const requirements=[],phrases=[];
+ for(const m of matches){
+  const qualifier=m[1]||m[3]||'',value=Number((m[2]||m[4]).replace(',','.'));
+  if(!value||/\b(?:sin|no quiero|no necesito|no hace falta|en vez de)\s+$/.test(t.slice(0,m.index)))conflict=true;
+  const op=qualifier==='mas de'?'gt':'gte';
+  requirements.push({field:'inboundMbps',op,value});
+  phrases.push((qualifier?qualifier+' ':'')+value+' mbps de entrada');
+ }
+ return {matches,requirements,phrases,conflict};
+}
+function networkIntent(term,kind){
+ const t=String(term??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/\s+/g,' ').trim();
+ if(!['switch-poe','grabador'].includes(kind)||!/\bpoe\b/.test(t))return {requirements:[],conflict:false};
+ const requirements=[{field:'kind',op:'eq',value:kind==='grabador'?'nvr':'switch'}];
+ const countRx=/\b(?:(al menos|minimo(?: de)?|como minimo|mas de|maximo(?: de)?|como maximo|hasta|no mas de|menos de)\s+)?(\d{1,2})\s+puertos?\b(?:\s+(?:rj45\s+)?poe\b\+{0,2})?/g;
+ const counts=[...t.matchAll(countRx)].filter(m=>!/^\s+(?:de\s+)?(?:entrada|in\b|uplink\b)/.test(t.slice(m.index+m[0].length)));
+ const negative=/\b(?:sin|no(?: quiero| necesito| debe tener| tiene| admite)?)\s+(?:puertos?\s+)?poe\b\+{0,2}(?!\s+(?:de\s+)?(?:entrada|in\b|uplink\b))/g;
+ const exclusions=[...t.matchAll(negative)];
+ const ambiguous=/\b(?:no necesito|no hace falta|no es necesario)\s+(?:el\s+)?poe\b|\b(?:sin|no)\s+(?:entrada\s+poe|(?:puertos?\s+)?poe\b\+{0,2}\s+(?:de\s+)?entrada)\b/.test(t);
+ const cleaned=t.replace(negative,' ').replace(/\b(?:alimentad[oa]s? (?:por|mediante|desde)|entrada|alimentacion)\s+poe\b\+{0,2}/g,' ').replace(/\bpoe\b\+{0,2}\s+(?:de\s+)?(?:entrada|in\b|uplink\b)/g,' ');
+ const positive=/\bpoe\b/.test(cleaned), excluded=exclusions.length>0;
+ if(excluded&&positive||ambiguous)return {requirements,conflict:true};
+ // A PoE-fed switch still needs explicit output count, not just an input port.
+ if(excluded||positive||kind==='switch-poe')requirements.push({field:'poeOutput',op:'eq',value:!excluded});
+ const explicitFeed=/\b(?:entrada\s+poe|(?:puerto\s+)?poe\b\+{0,2}\s+(?:de\s+)?entrada|alimentad[oa]s? (?:por|mediante|desde)\s+poe)\b/.test(t);
+ if(explicitFeed)requirements.push({field:'poeInput',op:'eq',value:true});
+ if(kind==='switch-poe'&&/\b(?:gigas?|gigabit|1\s*gbps|1000\s*mbps)\b/.test(t))requirements.push({field:excluded?'ethernetGigabit':'poeGigabit',op:'eq',value:true});
+ const tier=/\b(?:\d{1,2}\s+puertos?\s+(?:rj45\s+)?|(?:switch|conmutador)\s+(?:de\s+)?)poe(\+{1,2})(?!\+)(?!\s+(?:de\s+)?entrada\b)/.exec(t)?.[1];
+ if(tier)requirements.push({field:'poeTier',op:'gte',value:tier.length});
+ let min=excluded?0:1,max=99;
+ for(const m of counts){
+  if(kind==='grabador'&&!/\bpoe\b/.test(m[0]))continue;
+  const n=Number(m[2]),modifier=m[1]||'';
+  const field=excluded&&!/\bpoe\b/.test(m[0])?'ethernetPorts':'poeOutputs';
+  const op=/^(?:al menos|minimo|como minimo|mas de)/.test(modifier)?'gte':/^(?:maximo|como maximo|hasta|no mas de|menos de)/.test(modifier)?'lte':'eq';
+  const value=n+(modifier==='mas de'?1:modifier==='menos de'?-1:0);
+  requirements.push({field,value,op});
+  if(field==='poeOutputs'){if(op!=='lte')min=Math.max(min,value);if(op!=='gte')max=Math.min(max,value);}
+ }
+ if(excluded&&counts.some(m=>/\bpoe\b/.test(m[0])))return {requirements,conflict:true};
+ return {requirements,conflict:min>max||counts.length>1&&counts.some(m=>!m[1])};
+}
+// Commercial scope is resolved before quantities and catalogue roles. A
+// mentioned product can be ordered, explicitly excluded, or already owned.
+// Technical negations remain in their product clause for the typed solver.
+function orderScope(text,ownedOnly=false){
+ const role=String.raw`(?:discos?(?: duros?)?|hdd|ssd|grabador(?:es)?|nvr|dvr|domos?|turrets?|bullets?|camaras?|detector(?:es)?|sensor(?:es)?|centrales?|hubs?|alarmas?|sirenas?|teclados?|keypads?|llaveros?|tags?|tarjetas?|soportes?|cajas?|cajitas?|switch(?:es)?|conmutador(?:es)?|baterias?|pilas?|fuentes?|inyectores?|routers?|extensor(?:es)?|sai|[a-z0-9]{2,9}-[a-z0-9-]+)`;
+ const prefix=String.raw`(?:(?:el|la|los|las|un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d{1,3})\s+)?`;
+ const starts=new RegExp(String.raw`(^|[;,.!?]\s*|\s+(?:(?:y|pero)\s+)?)(no quiero|no necesito|no hace falta|ya tengo|ya tenemos)\s+(?=`+prefix+role+String.raw`\b)`,'g');
+ const head=new RegExp('^'+prefix+'('+role+')\\b');
+ const end=/(?:[;!?]|(?<!\d),|,(?!\d)|\.(?=\s+|$)|\s+(?:pero\s+(?:si\b|quiero\b|necesito\b)|y\s+(?:si\s+)?(?:quiero|necesito|anadir|ponme|mete)\b))/g;
+ let out='',cursor=0,skipUntil=0;const owned=[],excluded=[],issues=[];
+ for(const m of text.matchAll(starts)){
+  if(m.index<skipUntil)continue;
+  const mode=m[2].startsWith('ya ')?'owned':'excluded';
+  if(ownedOnly&&mode!=='owned')continue;
+  const bodyStart=m.index+m[0].length;
+  end.lastIndex=bodyStart;let stop=end.exec(text);
+  // A comma before an installed recorder's free/occupied channel count
+  // continues the same equipment description, not a quotation line.
+  while(stop&&(/^,$/.test(stop[0])&&(
+   /^\s*ni\b/.test(text.slice(stop.index+1))||
+   mode==='owned'&&/^\s*(?:\d{1,3}|un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+(?:(?:canales?\s+)?(?:ocupados?|libres?)|camaras?\s+(?:conectadas?|instaladas?))\b/.test(text.slice(stop.index+1))
+  )))stop=end.exec(text);
+  let stopIndex=stop?.index??text.length;
+  const body=text.slice(bodyStart,stopIndex).trim();
+  const noun=head.exec(body)?.[1];
+  if(!noun)continue;
+  const prior=text.slice(cursor,m.index).split(/[;,.!?]/).at(-1)?.trim()||'';
+  const amount=body.slice(0,body.indexOf(noun)).trim();
+  // A camera negation attached to a detector is a technical feature, not
+  // a purchase exclusion. Likewise, a camera shape is an attribute of a
+  // requested camera group; retain its polarity for the common solver.
+  if(mode==='excluded'&&!amount&&/^(?:camaras?|domos?|turrets?|bullets?)$/.test(noun)){
+   if(/^camaras?$/.test(noun)&&/\b(?:detector(?:es)?|sensor(?:es)?|volumetricos?|motioncam|doorprotect)\b/.test(prior)&&!/(?:\bdomos?|\bbullets?|\bturrets?)\b/.test(prior))continue;
+   if(/\b(?:camaras?|domos?|turrets?|bullets?)\b/.test(prior)){
+    if(/^camaras?$/.test(noun))issues.push('Confirma si quieres mantener o excluir el grupo de cámaras.');
+    else if(body===noun){
+     out+=text.slice(cursor,m.index)+' sin '+noun;
+     cursor=stopIndex;skipUntil=cursor;continue;
+    }else issues.push('Confirma qué tipo de cámara quieres excluir.');
+   }
+  }
+  if(mode==='excluded'&&!ownedOnly&&!/^(?:camaras?|domos?|turrets?|bullets?)$/.test(noun)){
+   // If the same material was positively mentioned already, discarding the
+   // later exclusion could incorrectly charge it. Keep the positive part
+   // visible but require clarification, except for explicit distinct disks.
+   const before=out+text.slice(cursor,m.index);
+   const canonical=[
+    [/^(?:discos?(?: duros?)?|hdd|ssd)$/,/\b(?:discos?(?: duros?)?|hdd|ssd)\b/],
+    [/^(?:soportes?|cajas?|cajitas?)$/,/\b(?:soportes?|cajas?|cajitas?)\b/],
+    [/^(?:detector(?:es)?|sensor(?:es)?)$/,/\b(?:detector(?:es)?|sensor(?:es)?)\b/],
+    [/^(?:grabador(?:es)?|nvr|dvr)$/,/\b(?:grabador(?:es)?|nvr|dvr)\b/],
+    [/^(?:centrales?|hubs?|alarmas?)$/,/\b(?:centrales?|hubs?|alarmas?)\b/],
+    [/^sirenas?$/,/\bsirenas?\b/],
+    [/^(?:switch(?:es)?|conmutador(?:es)?)$/,/\b(?:switch(?:es)?|conmutador(?:es)?)\b/],
+    [/^(?:teclados?|keypads?)$/,/\b(?:teclados?|keypads?)\b/]
+   ].find(([test])=>test.test(noun));
+   if(canonical?.[1].test(before)){
+    const storage=/^(?:discos?|hdd|ssd)/.test(noun);
+    const capacity=/\b(\d+(?:[.,]\d+)?)\s*(tb|teras?|terabytes?|gb|gigas?|gigabytes?)\b/;
+    const value=part=>{const m=capacity.exec(part);return m?Number(m[1].replace(',','.'))*(/^(?:tb|tera)/.test(m[2])?1000:1):null;};
+    const oldDisk=before.split(/[;,]|\s+y\s+/).filter(x=>canonical[1].test(x));
+    const distinct=storage&&value(body)!==null&&oldDisk.length>0&&oldDisk.every(x=>value(x)!==null&&value(x)!==value(body));
+    if(!distinct)issues.push('Has pedido y excluido material de la misma familia. Confirma cuál quieres presupuestar.');
+   }
+  }
+  const scope={mode,text:m[2]+' '+body,head:noun};
+  (mode==='owned'?owned:excluded).push(scope);
+  if(!ownedOnly&&mode==='excluded'){
+   const multiple=new RegExp(String.raw`\s+ni\s+`+prefix+role+String.raw`\b`).test(body);
+   const uncertain=new RegExp(String.raw`\s+y\s+`+prefix+role+String.raw`\b`).test(body);
+   if(uncertain)issues.push('Confirma si también quieres excluir los otros productos unidos por «y».');
+   const next=text.slice(stopIndex).match(/^(?:(?:[;,]\s*|\s+pero\s+)si\s+(?:(?:quiero|necesito)\s+)?|\s+y\s+(?:si\s+)?(?:quiero|necesito)\s+)(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d{1,3})\s+(de\s+[^;,.!?]+)(?=[;,.!?]|$)/);
+   if(next&&!multiple&&!uncertain){
+    out+=text.slice(cursor,m.index)+' ; '+next[1]+' '+noun+' '+next[2]+' ; ';
+    cursor=stopIndex+next[0].length;skipUntil=cursor;continue;
+   }
+  }
+  out+=text.slice(cursor,m.index)+' ; ';
+  // Preserve the explicit positive transition, but not its adversative word.
+  if(stop&&/^\s+(?:pero|y)\s+/.test(stop[0])){
+   stopIndex+=/^\s+(?:pero|y)\s+/.exec(stop[0])[0].length;
+   if(/^si\s+(?:quiero|necesito)\b/.test(text.slice(stopIndex)))stopIndex+=3;
+  }
+  cursor=stopIndex;skipUntil=cursor;
+ }
+ out+=text.slice(cursor);
+ return {text:out,owned,excluded,issues};
+}
 function createEngine(rows,ajaxFacetas){
 const fold=s=>String(s??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim();
 const e=(field,value)=>({field,op:'eq',value});
@@ -16,7 +151,7 @@ const numbers={un:1,una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,och
 const detectorConcepts=['movimiento','apertura','puertas?','ventanas?','cortinas?','humo','calor','inundaci[oó]n','cristal(?:es)?','interior(?:es)?','exterior(?:es)?'];
 const omittedConnector=new RegExp(String.raw`\b(detector(?:es)?|sensor(?:es)?)\s+(`+detectorConcepts.join('|')+String.raw`)\b`,'gi');
 function normalizeText(text){
- return text.replace(/\b(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+(teras?|terabytes?|gigas?|gigabytes?|megap[ií]xeles?|mpx?|canales?)\b/gi,(_,w,u)=>numbers[fold(w)]+' '+u)
+ return text.replace(/\b(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+(teras?|terabytes?|gigas?|gigabytes?|megap[ií]xeles?|mpx?|canales?|puertos?)\b/gi,(_,w,u)=>numbers[fold(w)]+' '+u)
  .replace(/\b(detector(?:es)?|sensor(?:es)?)\s+(?:de\s+)?agua(?=\s*(?:[,;.!?]|$|\by\b|\bblanc[oa]s?\b|\bnegr[oa]s?\b|\bajax\b))/gi,'$1 de inundacion')
  .replace(/\b(un[oa]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d{1,2})\s+cortinas?(?=\s+(?:para |de )?(?:fuera|dentro|exterior(?:es)?|interior(?:es)?)\b)/gi,'$1 detectores de cortina')
  .replace(/\b((?:detector(?:es)?|sensor(?:es)?)\s+(?:de |tipo )?cortina)\s+(?:para |de )?(fuera|dentro)\b/gi,(_,head,zone)=>head+' '+(fold(zone)==='fuera'?'exterior':'interior'))
@@ -346,6 +481,8 @@ function intentFor(part){
    add('shape',shape,'neq');removals.push([neg.index,m.index+m[0].length]);
   }
  }
+ const network=networkIntent(t,part.kind);reqs.push(...network.requirements);conflict=conflict||network.conflict;
+ if(part.kind==='grabador'){const inbound=inboundIntent(t);reqs.push(...inbound.requirements);conflict=conflict||inbound.conflict;}
  const unique=[...new Map(reqs.map(r=>[r.field+'|'+r.op+'|'+r.value,r])).values()];
  for(const x of unique)for(const y of unique)if(x.field===y.field&&((x.op==='eq'&&y.op==='eq'&&x.value!==y.value)||(x.op==='eq'&&y.op==='neq'&&x.value===y.value)))conflict=true;
  let relaxed=t;for(const [a,b] of removals.sort((x,y)=>y[0]-x[0]))relaxed=relaxed.slice(0,a)+' '+relaxed.slice(b);
@@ -361,7 +498,7 @@ function detachedRequirement(previous,fragment){
 function resolveIntent(part,interpret,source){
  const intent=intentFor(part);
  const hold=(reason)=>({...part,choices:[],recommend:false,pending:reason,intent});
- if(intent.conflict)return hold('Hay requisitos contradictorios en esta partida. Confirma cuál quieres conservar.');
+ if(intent.conflict)return hold(['switch-poe','grabador'].includes(part.kind)&&/\bpoe\b/.test(part.term)?'Confirma si necesitas PoE de salida, un equipo sin PoE o solo una entrada PoE.':'Hay requisitos contradictorios en esta partida. Confirma cuál quieres conservar.');
  // Exact references and duplicates always go through the catalogue identity.
  // Legacy discovery cannot bypass this check, even when it finds a literal SKU.
  const validate=rows=>rows.filter(r=>cat.get(r.ref)&&Number.isFinite(r.pvp)&&r.pvp>0&&r.stock!=='unavailable');
@@ -386,8 +523,13 @@ function resolveIntent(part,interpret,source){
  return {...candidate,term:part.term,fragment:part.fragment,choices,recommend:candidate.recommend!==false,pending:'',intent,semanticNote:'Requisitos comprobados en catálogo.'};
 }
 
-return {normalizeText,cameraAccessoryIntent,annotate,refineDetector,verifyCorrection,resolveBasket,keypadConflict,cat,resolveIntent,detachedRequirement};
+function networkChoices(term,kind){
+ const intent=networkIntent(term,kind);
+ if(intent.conflict)return [];
+ return K.solve(cat,{qty:1,constraints:intent.requirements}).accepted.map(x=>byId.get(x.product.sku)).filter(Boolean);
 }
-const api={createEngine};
+return {networkChoices,normalizeText,cameraAccessoryIntent,annotate,refineDetector,verifyCorrection,resolveBasket,keypadConflict,cat,resolveIntent,detachedRequirement};
+}
+const api={createEngine,poeEvidence:K.poeEvidence,networkIntent,orderScope,inboundIntent,inboundRequest:K.inboundRequest,inboundEvidence:K.inboundEvidence};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.ajaxAssistantEngine=api;
 })();

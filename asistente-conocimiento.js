@@ -21,6 +21,38 @@ const numeric=[
  ['mp',/\b(\d+)\s*(?:mpx?|megapixels?)\b/],['channels',/\b(\d+)\s*canales\b/]
 ];
 const fact=(value,field,evidence)=>Object.freeze({value,field,evidence});
+// Evidence shared by discovery, final Add and topology. Input/uplink is not output;
+// missing or contradictory evidence remains unknown, never zero.
+function poeEvidence(description){
+ const d=norm(description).replace(/\s+/g,' ');
+ const inputTail=/^\s+(?:de\s+)?(?:entrada\b|in\b|uplink\b)/;
+ const outputCounts=[...d.matchAll(/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\s+)?(?:hi[ -]?)?poe\b\+{0,2}/g)]
+  .filter(m=>!inputTail.test(d.slice(m.index+m[0].length))&&!/\b(?:sin|no(?: tiene| admite)?)\s+$/.test(d.slice(0,m.index)));
+ const exclusions=[...d.matchAll(/\b(?:sin|no(?: tiene| admite)?)\s+(?:(?:puertos?\s+)?poe)\b\+{0,2}/g)]
+  .filter(m=>!inputTail.test(d.slice(m.index+m[0].length)));
+ const counts=new Set([...outputCounts.map(m=>Number(m[1])),...exclusions.map(()=>0)]);
+ const total=[...d.matchAll(/\b(\d{1,2})\s*(?:x\s*)?puertos?\s+(?:rj45\b|(?:ethernet|gigabit)\b)/g)]
+  .filter(m=>!/^\s+(?:poe\b|(?:de\s+)?(?:entrada|uplink)\b)/.test(d.slice(m.index+m[0].length)));
+ const totals=new Set(total.map(m=>Number(m[1])));
+ const count=counts.size===1?[...counts][0]:null;
+ const gigas=outputCounts.filter(m=>/^\s+(?:de\s+)?(?:10\s*\/\s*100\s*\/\s*1000(?:\s*mbps)?|gigabit|1\s*gbps)\b/.test(d.slice(m.index+m[0].length)));
+ const tiers=new Set(outputCounts.filter(m=>Number(m[1])===count).map(m=>(m[0].match(/\+{1,2}$/)?.[0].length??0)));
+ const totalGigabit=total.filter(m=>/\bgigabit\b/.test(m[0])||/^\s+(?:gigabit|10\s*\/\s*100\s*\/\s*1000|1\s*gbps)\b/.test(d.slice(m.index+m[0].length)));
+ return {count,gigabit:count>0&&gigas.some(m=>Number(m[1])===count),tier:count>0&&tiers.size===1?[...tiers][0]:null,
+  ethernetGigabit:totals.size===1&&totalGigabit.some(m=>Number(m[1])===[...totals][0]),evidence:[...outputCounts,...exclusions].map(m=>m[0]).join('; '),
+  total:totals.size===1?[...totals][0]:null,totalEvidence:total.map(m=>m[0]).join('; ')};
+}
+const bandwidthNumber=String.raw`\d{1,4}(?:[.,]\d{1,3})?`;
+const bandwidthUnit=String.raw`(?:mbps|mbit\s*\/\s*s)`;
+const bandwidthQualifier=String.raw`(?:al menos|minimo(?: de)?|mas de|hasta)`;
+const inboundRequest=()=>new RegExp(String.raw`\b(?:(?:(?:un|el)\s+)?(?:ancho de banda (?:total )?(?:de entrada|entrante)|entrada\s*:)\s*(?:de\s+|:\s*)?(?:(`+bandwidthQualifier+String.raw`)\s+)?(`+bandwidthNumber+String.raw`)\s*`+bandwidthUnit+String.raw`\b|(?:(`+bandwidthQualifier+String.raw`)\s+)?(`+bandwidthNumber+String.raw`)\s*`+bandwidthUnit+String.raw`\s+(?:de\s+)?(?:entrada|entrantes?|ancho de banda (?:de entrada|entrante))\b)`,'g');
+function inboundEvidence(description){
+ const d=norm(description).replace(/\s+/g,' ');
+ const matches=[...d.matchAll(inboundRequest())];
+ const values=new Set(matches.map(m=>Number((m[2]||m[4]).replace(',','.'))));
+ const negated=matches.some(m=>/\b(?:sin|no(?: tiene| admite)?|excepto)\s+$/.test(d.slice(0,m.index)));
+ return {value:!negated&&values.size===1&&[...values][0]>0?[...values][0]:null,evidence:matches.map(m=>m[0]).join('; ')};
+}
 const exactLinks=row=>[...new Set(String(row.related_products??'').split(/[,;|]+/).map(ref).filter(Boolean))];
 function normalize(row,scope,facets,readLinks=exactLinks) {
  const sku=ref(row.ref??row.name),d=norm(row.description??row.short_description),f={};
@@ -118,6 +150,25 @@ function normalize(row,scope,facets,readLinks=exactLinks) {
   if(['combi','glass'].includes(f.kind.value))f.glassBreak=fact(true,'ref/description',sku);
   else if(['movement','photo','door','fire','water','curtain'].includes(f.kind.value)&&!(/\brotura (?:de )?(?:cristal|vidrio)/.test(d)))f.glassBreak=fact(false,'ref/description',sku);
  }
+ if(['switch','nvr'].includes(f.kind?.value)){
+  const proof=poeEvidence(d);
+  if(proof.count!==null){
+   f.poeOutputs=fact(proof.count,'description',proof.evidence);
+   f.poeOutput=fact(proof.count>0,'description',proof.evidence);
+   if(proof.gigabit)f.poeGigabit=fact(true,'description','Puertos PoE gigabit documentados');
+   if(proof.tier!==null)f.poeTier=fact(proof.tier,'description',proof.evidence);
+  }
+  const noInput=/\b(?:sin|no admite)\s+(?:entrada\s+poe|puerto\s+poe\+{0,2}\s+(?:de\s+)?entrada)\b/.test(d);
+  const input=/\b(?:puerto\s+poe\+{0,2}\s+(?:de\s+)?entrada|poe\+{0,2}\s+in\b|entrada\s+poe\+{0,2}|alimentacion\s+(?:mediante|por)\s+poe\+{0,2})/.test(d);
+  if(noInput)f.poeInput=fact(false,'description','sin entrada PoE');
+  else if(input)f.poeInput=fact(true,'description','entrada PoE');
+  if(proof.total!==null)f.ethernetPorts=fact(proof.total,'description',proof.totalEvidence);
+  if(proof.ethernetGigabit)f.ethernetGigabit=fact(true,'description',proof.totalEvidence);
+ }
+ if(f.kind?.value==='nvr'){
+  const bandwidth=inboundEvidence(d);
+  if(bandwidth.value!==null)f.inboundMbps=fact(bandwidth.value,'description',bandwidth.evidence);
+ }
  if(f.kind?.value==='panel'&&/\b4g\b/.test(d))f.mobile=fact('4g','description','4G');
  else if(f.kind?.value==='panel'&&/\b(?:2g|gprs)\b/.test(d))f.mobile=fact('2g','description','2G/GPRS');
  return Object.freeze({sku,scope,brand:row.brand,pvp:Number(row.pvp),stock:row.stock??'unknown',variant:/^AJ-.*-[BW]$/.test(sku)?sku.slice(0,-2):sku,facts:Object.freeze(f),links:Object.freeze([...new Set(readLinks(row).map(ref).filter(Boolean))])});
@@ -131,7 +182,7 @@ function compile(rows,scope,facets,policy={}){
 const read=(p,key)=>key==='sku'?fact(p.sku,'ref',p.sku):p.facts[key];
 function meets(p,c){
  const f=read(p,c.field);if(!f)return {state:'unknown',...c};
- const ok=c.op==='eq'?f.value===c.value:c.op==='neq'?f.value!==c.value:c.op==='gte'?typeof f.value==='number'&&f.value>=c.value:c.op==='oneOf'?c.value.includes(f.value):false;
+ const ok=c.op==='eq'?f.value===c.value:c.op==='neq'?f.value!==c.value:c.op==='gte'?typeof f.value==='number'&&f.value>=c.value:c.op==='lte'?typeof f.value==='number'&&f.value<=c.value:c.op==='gt'?typeof f.value==='number'&&f.value>c.value:c.op==='oneOf'?c.value.includes(f.value):false;
  return {state:ok?'pass':'reject',...c,proof:f};
 }
 function solve(cat,request){
@@ -182,7 +233,7 @@ function basket(cat,groups){
   return {id:g.id,state:chosen?'ready':'review',qty:g.qty,camera:selected.sku,accessory:chosen?.product.sku??null,options:a.accepted.map(x=>x.product.sku),conflicts:a.conflicts,total:chosen?g.qty*(Math.round(selected.pvp*100)+Math.round(chosen.product.pvp*100))/100:null};
  });
 }
-const api={compile,normalize,solve,accessories,basket};
+const api={compile,normalize,solve,accessories,basket,poeEvidence,inboundRequest,inboundEvidence};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else globalThis.ajaxKnowledge=api;
 
 })();
